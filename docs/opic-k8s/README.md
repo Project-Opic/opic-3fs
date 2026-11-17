@@ -39,7 +39,7 @@
 | 仓库 | 职责 |
 |---|---|
 | `Project-Opic/opic-3fs`（本仓） | 源码基线、构建流水线、chart/manifests、文档、验收脚本 |
-| `Project-Opic/opic-3fs-operator` | day-2 控制面（Apache-2.0，API 组 `storage.opic.io`）：storage 节点替换、分批升级、target 健康聚合、fuse sidecar 注入。不接管 workload 部署 |
+| `Project-Opic/opic-3fs-operator` | day-2 控制面（Apache-2.0，API 组 `storage.opic.io`）：storage 节点替换、分批升级、target 健康聚合；fuse sidecar 注入仅列入路线图，v1alpha1 未实现。不接管 workload 部署 |
 
 ## 目标环境
 

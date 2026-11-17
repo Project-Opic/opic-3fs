@@ -7,6 +7,8 @@
 > - 来源、编译基线、与上游差异：[`OPIC-BUILD.md`](OPIC-BUILD.md)
 > - 部署资产（HA Helm chart、FDB operator manifests、编译/打包流水线）：[`deploy/opic-k8s/`](deploy/opic-k8s/)
 > - 培训与投产文档：[`docs/opic-k8s/README.md`](docs/opic-k8s/README.md)
+> - day-2 控制面（分批升级 / storage 节点替换 / target 健康聚合）：
+>   [`Project-Opic/opic-3fs-operator`](https://github.com/Project-Opic/opic-3fs-operator)（Apache-2.0，独立 API 组 `storage.opic.io`）
 
 [![Build](https://github.com/deepseek-ai/3fs/actions/workflows/build.yml/badge.svg)](https://github.com/deepseek-ai/3fs/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/LICENSE-MIT-blue.svg)](LICENSE)
