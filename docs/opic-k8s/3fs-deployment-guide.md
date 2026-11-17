@@ -406,28 +406,28 @@ bash /opt/3fs-build/oe/build-3fs-oe-images.sh push
 ### 10.1 交付文件清单（`deploy/opic-k8s/`，157 `/opt/opic/3fs/` 同步）
 
 ```
-chart/
-├── Chart.yaml               # 0.1.0-ha.1
-├── values.yaml              # 集群ID/镜像/副本/数据放置参数
-└── templates/
-    ├── _helpers.tpl          # 反亲和/设备挂载公共片段
-    ├── fdb.yaml              # FoundationDBCluster CR（split/double/local-path）
-    ├── mgmtd.yaml            # STS ×2 + headless svc
-    ├── meta.yaml             # STS ×3 + headless svc
-    ├── storage.yaml          # STS ×3，hostPath 数据盘
-    ├── fuse.yaml             # DaemonSet
-    ├── admin-cli.yaml        # 交互 Pod
-    ├── init-job.yaml         # 初始化 Job（post-install hook）
-    └── pdb.yaml              # 3 个 PDB
-manifests/
-├── local-path-provisioner.yaml
-├── fdb-operator.yaml        # CRD 之外的 RBAC/Deployment（含补漏的 Role）
-└── fdb-operator/apps.foundationdb.org_*.yaml   # 3 个 CRD
-scripts/install-erdma-driver.sh
-scripts/3fs-builder.Dockerfile    # 源码编译容器（clang-14 + rust1.86 + fdb7.1.61）
-scripts/build-3fs-images.sh       # 编译→bake→push 流水线
-scripts/upgrade-3fs-images.sh     # 镜像切换 + helm 升级 + 验收
-docs/                        # 本文档 md/html
+deploy/opic-k8s/
+├── README.md                # 部署速查
+├── chart/
+│   ├── Chart.yaml           # 0.1.0-ha.1
+│   ├── values.yaml          # 集群ID/镜像/副本/数据放置参数
+│   └── templates/           # fdb/mgmtd/meta/storage/fuse/admin-cli/init-job/pdb + _helpers
+├── manifests/
+│   ├── local-path-provisioner.yaml
+│   ├── fdb-operator.yaml    # RBAC/Deployment（含补漏的 Role）
+│   └── fdb-operator/apps.foundationdb.org_*.yaml   # 3 个 CRD
+└── scripts/
+    ├── 3fs-builder-oe.Dockerfile   # openEuler 编译镜像（当前）
+    ├── oe-pack/                    # 运行镜像 Dockerfile + bake + config/mgmtd/fuse/init.sh/strip.sh
+    ├── build-3fs-oe-images.sh      # compile|package|push（当前）
+    ├── 3fs-builder.Dockerfile      # 第一轮 ubuntu/clang-14 编译镜像（历史）
+    ├── build-3fs-images.sh         # 第一轮 fork/superbuild 流水线（历史）
+    ├── upgrade-3fs-images.sh       # 换 tag + helm upgrade + 验收
+    ├── acceptance.sh               # 投产/升级验收（--with-io / --with-rdma）
+    ├── check-config-drift.py       # 升级前 chart↔上游 config key 比对
+    ├── sync-upstream.sh            # 上游同步体检 / rebase 助手
+    └── install-erdma-driver.sh
+docs/opic-k8s/               # 手册 / 指南 / 决策记录 / 上游同步流程
 ```
 
 ### 10.2 关键参数表

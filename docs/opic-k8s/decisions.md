@@ -60,3 +60,33 @@ clickhouse）几乎等价于本仓库 `chart/values.yaml`（clusterID / replicas
 
 **若将来确需引入**：以独立仓库 `opic-3fs-operator` 承载（确认授权或按 Apache-2.0 重写），
 CRD 作为独立 API 组，镜像与配置基线仍由本仓库提供，不放进本仓库。
+
+> 2026-11-17 更新：已建 `Project-Opic/opic-3fs-operator`（Apache-2.0，API 组 `storage.opic.io`），
+> 只做 day-2，见 D3。
+
+---
+
+## D3 · day-2 自动化放独立仓库 `opic-3fs-operator`
+
+**结论**：节点替换、分批升级、target 健康聚合、fuse sidecar 注入由
+`Project-Opic/opic-3fs-operator` 实现；本仓库（`opic-3fs`）只负责 **源码基线 + day-0/1 部署资产**
+（chart / manifests / 构建流水线 / 验收脚本）。
+
+**理由**
+
+| 维度 | 放本仓库 | 独立仓库（选定） |
+|---|---|---|
+| 发布节奏 | operator 依赖 controller-runtime / client-go，跟随 K8s 版本（集群 v1.36，API 每半年一版）；与 3FS 上游同步节奏不同，绑在一起的话"改一行 RBAC 也要过整套 C++ 编译流水线" | 各自按需发版，tag 互不干扰 |
+| 权限边界 | operator 需 cluster-scope 读 Node/Pod、并 exec 进 Pod；这份 RBAC 与"装机 / 部署"权限混在一起，审计困难 | 独立 ServiceAccount / ClusterRole，最小权限可单独评审 |
+| 许可证与来源 | 本仓库继承上游 MIT，混入自研代码后许可证边界模糊 | Apache-2.0 + NOTICE，明确"API 设计参考 aliyun/kvc-3fs-operator，无代码复用" |
+| 产物 | 6 个 C++ 组件镜像 + 1 个 Go operator 镜像共用一条流水线 | Go 二进制单独构建（分钟级），镜像 `opic/3fs-operator:<ver>` 独立 |
+| 仓库定位 | 用户明确本仓库 = OPIC 智算底座专有存储软件 | operator 是控制面产品，单独文档与路线图 |
+
+**契约（避免职责蔓延）**
+
+1. operator **不创建** mgmtd/meta/storage/fuse workload，不接管 Helm；chart 仍由本仓库发布。
+2. operator 只做 day-2：通过 `kubectl exec admin-cli-3fs -- admin_cli ...` 操作集群。
+3. CRD 独立 API 组 `storage.opic.io/v1alpha1`，与 `threefs.aliyun.com` 无关。
+4. 镜像 tag / ReleaseVersion 的对应关系仍由本仓库的 `OPIC-BUILD.md` 与 tag 定义，operator 只读。
+5. 部署前提（eRDMA、hostPath 数据盘、FDB）仍写在本仓库手册；operator 不重复实现前置检查之外的自动化。
+

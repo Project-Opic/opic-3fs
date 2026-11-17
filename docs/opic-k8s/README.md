@@ -10,7 +10,8 @@
 |---|---|
 | [`3fs-lifecycle-handbook.md`](3fs-lifecycle-handbook.md) / [`.html`](3fs-lifecycle-handbook.html) | **全生命周期手册**（培训 + 投产）：软硬件环境、技术方案、编译、镜像、部署、验收、运维、踩坑、投产检查表 |
 | [`3fs-deployment-guide.md`](3fs-deployment-guide.md) / [`.html`](3fs-deployment-guide.html) | 容器化部署指南：节点前置、FDB、chart 改造点、验收、源码流水线 |
-| [`decisions.md`](decisions.md) | 架构决策记录：为何不融合 fork 的 `super/` 构建、为何不引入 Aliyun 3FS operator CRD |
+| [`decisions.md`](decisions.md) | 架构决策记录：为何不融合 fork 的 `super/` 构建、为何不引入 Aliyun 3FS operator CRD、day-2 自动化为何独立成仓 |
+| [`upstream-sync.md`](upstream-sync.md) | 上游 `deepseek-ai/3FS` 同步流程：体检脚本、rebase、补丁、重编、tag 策略、冲突预期 |
 
 `.md` 是事实源，`.html` 是同内容的单文件离线版（固定侧栏目录 + scrollspy + 打印样式），
 适合培训投屏与内网分发。
@@ -22,7 +23,7 @@
 | [`README.md`](../../deploy/opic-k8s/README.md) | 部署速查：拓扑、RDMA 前置、存储、部署顺序、镜像、踩坑、当前状态 |
 | [`chart/`](../../deploy/opic-k8s/chart) | HA Helm chart（`values.yaml` + 9 个模板：fdb/mgmtd/meta/storage/fuse/admin-cli/init-job/pdb） |
 | [`manifests/`](../../deploy/opic-k8s/manifests) | local-path-provisioner、FDB operator（含补漏 Role）、3 个 FDB CRD |
-| [`scripts/`](../../deploy/opic-k8s/scripts) | openEuler 编译镜像 `3fs-builder-oe.Dockerfile`、`oe-pack/` 运行镜像与 bake、`build-3fs-oe-images.sh` 三段流水线、`upgrade-3fs-images.sh`、`install-erdma-driver.sh` |
+| [`scripts/`](../../deploy/opic-k8s/scripts) | openEuler 编译镜像 `3fs-builder-oe.Dockerfile`、`oe-pack/` 运行镜像与 bake、`build-3fs-oe-images.sh` 三段流水线、`upgrade-3fs-images.sh`、`acceptance.sh` 验收、`check-config-drift.py` 升级前体检、`sync-upstream.sh` 上游同步、`install-erdma-driver.sh` |
 
 ## 版本对应
 
@@ -32,6 +33,13 @@
 | 镜像 | `registry.opic-dev.ccoe.vip:18700/opic/3fs-{mgmtd,meta,storage,fuse,admin-cli,init}:oe-487d710` |
 | chart | `0.1.0-ha.1`（集群 `opic-uat-k8s`，helm revision 5） |
 | `list-nodes` ReleaseVersion | `250228-dev-1-999999-487d710d` |
+
+## 相关仓库
+
+| 仓库 | 职责 |
+|---|---|
+| `Project-Opic/opic-3fs`（本仓） | 源码基线、构建流水线、chart/manifests、文档、验收脚本 |
+| `Project-Opic/opic-3fs-operator` | day-2 控制面（Apache-2.0，API 组 `storage.opic.io`）：storage 节点替换、分批升级、target 健康聚合、fuse sidecar 注入。不接管 workload 部署 |
 
 ## 目标环境
 

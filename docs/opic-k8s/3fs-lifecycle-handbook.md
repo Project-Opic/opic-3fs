@@ -664,49 +664,25 @@ helm install 3fs /opt/opic/3fs/chart -n 3fs --timeout 30m   # 走 init Job 重�
 
 ### 7.2 一键验收脚本
 
+脚本在仓库 `deploy/opic-k8s/scripts/acceptance.sh`（已同步到 157 `/opt/opic/3fs/scripts/`），
+把 §7.1 的八项判据做成带 PASS/FAIL 的逐项核对，退出码即结论：
+
 ```bash
-#!/usr/bin/env bash
-# 在 157 上执行：bash /opt/opic/3fs/scripts/acceptance.sh <expected_tag> <expected_sha8>
-set -euo pipefail
-TAG=${1:?tag}; SHA=${2:?sha8}
-TOKEN=$(kubectl -n 3fs get secret root-token-3fs -o jsonpath={.data.token} | base64 -d)
-AC="admin_cli --cfg /etc/3fs/admin_cli.toml --config.cluster_id=containerized --config.user_info.token=$TOKEN"
-adm() { kubectl -n 3fs exec admin-cli-3fs -- $AC "$@" 2>/dev/null; }
+# 静态核对（镜像 tag / ReleaseVersion / 节点 / target / chain）
+bash /opt/opic/3fs/scripts/acceptance.sh oe-487d710 487d710d
 
-echo "== 1. 镜像 =="
-kubectl -n 3fs get pods -o jsonpath='{range .items[*]}{.spec.containers[0].image}{"\n"}{end}' \
-  | grep '3fs-' | sort -u | grep -v ":$TAG" && { echo "FAIL: 存在非 $TAG 镜像"; exit 1; } || echo OK
+# 追加 1GiB 读写一致性（在 fuse pod 内 oflag=direct 写 + 两次 md5）
+bash /opt/opic/3fs/scripts/acceptance.sh oe-487d710 487d710d --with-io
 
-echo "== 2. ReleaseVersion =="
-adm list-nodes | awk 'NR>1{print $NF}' | sort -u | grep -q "$SHA" && echo OK || { echo FAIL; exit 1; }
-
-echo "== 3. 节点 =="
-adm list-nodes | tail -n +2 | awk '{print $2}' | sort | uniq -c    # 期望 META 3 / MGMTD 2 / STORAGE 3
-
-echo "== 4. targets =="
-adm list-targets | tail -n +2 | awk '{print $5}' | sort | uniq -c    # 期望 96 UPTODATE
-
-echo "== 5. chains =="
-adm list-chains | tail -n +2 | wc -l                                 # 期望 48
-
-echo "== 6. 读写一致性（1GiB）=="
-F=$(kubectl -n 3fs get pods -o name | grep fuse | head -1 | cut -d/ -f2)
-kubectl -n 3fs exec $F -- dd if=/dev/urandom of=/mnt/3fs/acc.bin bs=1M count=1024 oflag=direct 2>&1 | tail -1
-H1=$(kubectl -n 3fs exec $F -- md5sum /mnt/3fs/acc.bin | awk '{print $1}')
-H2=$(kubectl -n 3fs exec $F -- md5sum /mnt/3fs/acc.bin | awk '{print $1}')
-[ "$H1" = "$H2" ] && echo "OK md5=$H1" || { echo FAIL; exit 1; }
-kubectl -n 3fs exec $F -- rm -f /mnt/3fs/acc.bin
-
-echo "== 7. RDMA 数据面（计数差分）=="
-NODE=$(kubectl -n 3fs get pods -o wide | awk '/^storage/ && NR==1{print $7; exit}')
-IP=$(kubectl get node $NODE -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
-B=$(ssh -o StrictHostKeyChecking=no $IP "cat /sys/class/infiniband/erdma_0/ports/1/hw_counters/hw_rx_bytes_cnt")
-kubectl -n 3fs exec $F -- dd if=/dev/zero of=/mnt/3fs/rdma.bin bs=1M count=512 oflag=direct 2>/dev/null
-A=$(ssh -o StrictHostKeyChecking=no $IP "cat /sys/class/infiniband/erdma_0/ports/1/hw_counters/hw_rx_bytes_cnt")
-kubectl -n 3fs exec $F -- rm -f /mnt/3fs/rdma.bin
-echo "eRDMA rx delta = $((A-B)) bytes（512MiB 写，应 > 0）"
+# 追加 eRDMA 计数差分（需要能 ssh 到数据节点）
+bash /opt/opic/3fs/scripts/acceptance.sh oe-487d710 487d710d --with-rdma
 ```
 
+可覆盖的环境变量：`NS`、`ADMIN_POD`、`CLUSTER_ID`、`EXPECTED_TARGETS`(96)、
+`EXPECTED_CHAINS`(48)、`EXPECTED_NODES`(`MGMTD=2 META=3 STORAGE=3`)。本环境三种模式均已实测通过
+（`--with-rdma` 512MiB 写 → eRDMA rx +326 MB）。
+
+各判据的定义仍见 §7.1 表，脚本只是把同一组命令固化，避免手抄出错。
 ### 7.3 本轮实测记录（2026-11-17）
 
 | 项 | 第一轮（fork/ubuntu） | 第二轮（上游/openEuler） |
@@ -854,6 +830,9 @@ df -h /mnt/3fs                                # 容量水位
 
 - [ ] 本手册 + 部署指南 + chart + manifests 一并归档（含版本号与日期）
 - [ ] 值班手册包含 §8.2 决策树与回滚步骤（L1/L2/L3）
+- [ ] 架构决策已评审：`docs/opic-k8s/decisions.md`（D1 不引入 fork superbuild、D2 不引入 Aliyun operator CRD、D3 day-2 自动化独立仓）
+- [ ] 上游跟进流程已确认：`docs/opic-k8s/upstream-sync.md`（上游 tag/commit → rebase → 重编 → 新 tag，tag 不移动）
+- [ ] 验收工具已跑通：`check-config-drift.py`（升级前）+ `acceptance.sh`（升级后，含 `--with-io/--with-rdma`）
 
 ---
 
@@ -874,6 +853,8 @@ df -h /mnt/3fs                                # 容量水位
 | `deploy/opic-k8s/scripts/build-3fs-oe-images.sh` | compile/package/push 三段流水线 |
 | `deploy/opic-k8s/scripts/build-3fs-images.sh` | 第一轮 fork/superbuild 流水线（历史） |
 | `deploy/opic-k8s/scripts/upgrade-3fs-images.sh` | 换 tag + helm upgrade + 验收 |
+| `deploy/opic-k8s/scripts/acceptance.sh` | §7.1 八项判据一键核对（`--with-io` / `--with-rdma`） |
+| `deploy/opic-k8s/scripts/check-config-drift.py` | 升级前 chart↔上游 config key 飘移比对 |
 | 157 `/opt/3fs-build/3fs-upstream` | 上游源码树（HEAD `487d710`） |
 | 157 `/opt/3fs-build/oe` | 构建上下文（builder + pack + fdb-deb + fuse-dl） |
 | 157 `/opt/opic/3fs` | 线上 chart / docs / scripts（与仓库同步） |
@@ -892,30 +873,10 @@ kubectl -n 3fs exec admin-cli-3fs -- $AC list-storage-clients
 kubectl -n 3fs exec admin-cli-3fs -- $AC query-space-info
 
 # ---- 配置飘移比对（升级前）----
-python3 - <<'PY'
-import subprocess, re, json
-def parse(t):
-    sec, out = "", set()
-    for l in t.splitlines():
-        l=l.strip()
-        if not l or l.startswith("#"): continue
-        m=re.match(r"^\[([^\]]+)\]", l)
-        if m: sec=m.group(1); continue
-        m=re.match(r"^([A-Za-z0-9_.\-]+)\s*=", l)
-        if m: out.add((sec, m.group(1)))
-    return out
-cms={"mgmtd-main":"mgmtd_main","meta-main-3fs":"meta_main","storage-main":"storage_main",
-     "fuse-main-3fs":"hf3fs_fuse_main","cli-3fs":"admin_cli"}
-for cm,comp in cms.items():
-    j=json.loads(subprocess.run(["kubectl","-n","3fs","get","cm",cm,"-o","json"],
-               capture_output=True,text=True).stdout)
-    chart="\n".join(v for k,v in j["data"].items() if not k.endswith(".sh"))
-    up=parse(open(f"/opt/3fs-build/3fs-upstream/configs/{comp}.toml").read())
-    upkeys={k for _,k in up}
-    bad=sorted({(s,k) for s,k in parse(chart) if (s,k) not in up and k not in upkeys})
-    print(f"{cm:16s}", "OK" if not bad else "SUSPECT")
-    for s,k in bad: print("   [%s] %s" % (s,k))
-PY
+# chart 渲染出的 toml key 与目标上游 configs/*.toml 对比，SUSPECT 必须人工确认
+python3 /opt/opic/3fs/scripts/check-config-drift.py \
+  --upstream /opt/3fs-build/3fs-upstream        # 可加 --json 输出机器可读结果
+
 ```
 
 ### C. 术语表
