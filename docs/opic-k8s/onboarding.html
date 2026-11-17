@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3FS 运维新人培训（Onboarding）</title>
+<style>
+  :root{
+    --ink:#17212f; --muted:#5b6b7e; --line:#e2e8f0; --line-2:#eef2f7;
+    --bg:#f6f8fb; --card:#ffffff; --accent:#0b66c3; --accent-2:#0b3d6b;
+    --accent-soft:#e8f2fd; --warn:#b45309; --warn-soft:#fef3c7;
+    --ok:#047857; --ok-soft:#ecfdf5; --bad:#b91c1c; --bad-soft:#fef2f2;
+    --code-bg:#0f172a; --code-ink:#e2e8f0; --side:296px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;color:var(--ink);background:var(--bg);
+    font:15px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;}
+  a{color:var(--accent)}
+
+  /* ---------- 顶部阅读进度 ---------- */
+  #progress{position:fixed;top:0;left:var(--side);right:0;height:3px;background:transparent;z-index:60}
+  #progress>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#0b66c3,#38bdf8);transition:width .1s linear}
+
+  /* ---------- 侧栏 ---------- */
+  aside{position:fixed;top:0;left:0;bottom:0;width:var(--side);background:#fff;border-right:1px solid var(--line);
+    overflow-y:auto;overscroll-behavior:contain;z-index:50}
+  aside::-webkit-scrollbar{width:8px}
+  aside::-webkit-scrollbar-thumb{background:#d7e0ea;border-radius:8px}
+  .brand{padding:22px 22px 18px;background:linear-gradient(135deg,#0b3d6b,#0b66c3);color:#fff}
+  .brand-kicker{font-size:11px;letter-spacing:2.4px;text-transform:uppercase;color:#bfdbfe;font-weight:600}
+  .brand-title{font-size:19px;font-weight:700;margin-top:6px;letter-spacing:.4px}
+  .brand-sub{font-size:12.5px;color:#dbeafe;margin-top:6px;line-height:1.55}
+  .brand-ver{display:inline-block;margin-top:12px;font-size:11.5px;background:rgba(255,255,255,.16);
+    border:1px solid rgba(255,255,255,.24);border-radius:999px;padding:3px 10px}
+  nav.toc{padding:14px 10px 28px}
+  nav.toc a{display:block;position:relative;padding:6px 12px 6px 14px;margin:1px 0;color:#2b3a4d;
+    text-decoration:none;font-size:13.5px;border-left:3px solid transparent;border-radius:0 6px 6px 0;line-height:1.45}
+  nav.toc a:hover{background:#f4f8fc;color:var(--accent)}
+  nav.toc a.sub{padding-left:30px;font-size:12.5px;color:#5b6b7e}
+  nav.toc a.active{background:var(--accent-soft);color:#084a8f;border-left-color:var(--accent);font-weight:600}
+  nav.toc a .num{display:inline-block;min-width:20px;color:#93a5b8;font-variant-numeric:tabular-nums;font-weight:600}
+  nav.toc a.active .num{color:var(--accent)}
+  nav.toc .grp{margin:12px 12px 4px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:#93a5b8;font-weight:700}
+
+  /* ---------- 主体 ---------- */
+  main{margin-left:var(--side);padding:26px 40px 90px;max-width:1180px}
+  header.hero{background:linear-gradient(135deg,#0b3d6b,#0b66c3);color:#fff;border-radius:14px;
+    padding:32px 36px;margin-bottom:22px;box-shadow:0 8px 24px rgba(11,61,107,.18)}
+  header.hero h1{margin:0 0 8px;font-size:27px;letter-spacing:.6px;line-height:1.35}
+  header.hero p{margin:4px 0;color:#dbeafe;font-size:14px}
+  .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:18px}
+  .meta div{background:rgba(255,255,255,.12);border-radius:8px;padding:9px 14px;font-size:12.5px;line-height:1.6}
+  .meta b{color:#fff;display:block;font-size:11.5px;opacity:.85;font-weight:600;letter-spacing:.4px}
+
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:4px 32px 24px;margin-bottom:20px}
+  h2{font-size:21px;margin:30px 0 14px;padding:10px 14px;background:var(--accent-soft);
+    border-left:5px solid var(--accent);border-radius:6px;scroll-margin-top:20px;line-height:1.4}
+  h3{font-size:16.5px;margin:26px 0 10px;color:var(--accent-2);scroll-margin-top:20px;
+    padding-bottom:5px;border-bottom:1px dashed var(--line)}
+  p{margin:9px 0}
+  ul,ol{margin:9px 0;padding-left:24px}
+  li{margin:5px 0}
+  b{color:#0f2d4d}
+
+  table{border-collapse:collapse;width:100%;margin:12px 0 16px;font-size:13.3px;background:#fff}
+  th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top;line-height:1.62}
+  th{background:#eef3f9;font-weight:600;color:#274257;white-space:nowrap}
+  tr:nth-child(even) td{background:#fafcfe}
+  td code{word-break:break-word}
+
+  code{font-family:"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;background:#eef2f7;
+    border:1px solid #e2e8f0;border-radius:4px;padding:1px 5px;font-size:12.7px;color:#0f3a63}
+  pre{background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:16px 18px;
+    overflow-x:auto;font-size:12.7px;line-height:1.6;margin:12px 0;
+    white-space:pre-wrap;overflow-wrap:anywhere}
+  pre code{background:none;border:none;color:inherit;padding:0;font-size:inherit;word-break:normal}
+  pre.tree{white-space:pre;overflow-wrap:normal;font-size:11.4px;line-height:1.5}
+  pre .c{color:#7dd3fc}
+  pre .k{color:#fbbf24}
+  pre .bad{color:#fca5a5}
+
+  .box{border-radius:9px;padding:12px 16px;margin:14px 0;font-size:13.8px;line-height:1.72}
+  .box b{display:block;margin-bottom:4px;font-size:13.5px}
+  .warn{background:var(--warn-soft);border:1px solid #fcd34d;color:#78350f}
+  .warn b{color:#92400e}
+  .ok{background:var(--ok-soft);border:1px solid #a7f3d0;color:#065f46}
+  .ok b{color:#065f46}
+  .info{background:var(--accent-soft);border:1px solid #bfdbfe;color:#0c4a6e}
+  .info b{color:#0b3d6b}
+  .danger{background:var(--bad-soft);border:1px solid #fecaca;color:#7f1d1d}
+  .danger b{color:#991b1b}
+
+  .chk{list-style:none;padding-left:2px}
+  .chk li{position:relative;padding-left:26px;margin:7px 0}
+  .chk li::before{content:"☐";position:absolute;left:0;top:-1px;color:var(--accent);font-size:16px}
+
+  .pill{display:inline-block;background:#eef2f7;border:1px solid var(--line);border-radius:999px;
+    padding:1px 9px;font-size:12px;color:#37536e;font-family:"SF Mono",Menlo,monospace}
+
+  /* ---------- 拓扑图（§2.1） ---------- */
+  .topo{background:linear-gradient(180deg,#f8fbff,#eef5fc);border:1px solid #cfe2f6;
+    border-radius:12px;padding:18px 18px 20px;margin:14px 0}
+  .topo-net{text-align:center;font-size:12.5px;color:#0b3d6b;font-weight:600;margin-bottom:14px}
+  .topo-net span{font-family:"SF Mono",Menlo,monospace;font-weight:500;color:#37536e}
+  .topo-row{display:grid;grid-template-columns:1fr auto 1.18fr;gap:12px;align-items:center}
+  .topo-card{background:#fff;border:1px solid #bfdbfe;border-radius:9px;padding:11px 15px;
+    min-width:0;box-shadow:0 1px 2px rgba(11,61,107,.06)}
+  .topo-card h4{margin:0 0 5px;font-size:13.5px;color:#0b3d6b}
+  .topo-card p{margin:0;font-size:11.2px;color:#37536e;line-height:1.78;overflow-wrap:normal;
+    font-family:"SF Mono",Menlo,Consolas,monospace}
+  .topo-arrow{align-self:center;font-size:12px;color:#4b6b8a;white-space:nowrap;
+    font-family:"SF Mono",Menlo,monospace;text-align:center}
+  .topo-link{text-align:center;font-size:12px;color:#4b6b8a;margin:10px 0;letter-spacing:.4px}
+  .topo-cluster{border:1px dashed #93b8dc;border-radius:10px;padding:14px 16px 12px;
+    background:rgba(255,255,255,.72)}
+  .topo-cluster-h{font-size:12.5px;font-weight:700;color:#0b3d6b;margin-bottom:10px}
+  .topo-nodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:12px}
+  .topo-node{background:#fff;border:1px solid var(--line);border-left:4px solid var(--accent);
+    border-radius:7px;padding:9px 12px;font-size:12px;line-height:1.65;color:#37536e}
+  .topo-node b{display:block;font-size:13px;color:#0f2d4d}
+  .topo-node span{display:block}
+  .topo-node .rdma{color:#047857;font-weight:600}
+  .topo-ns{list-style:none;margin:0;padding:0;font-size:12.3px;color:#37536e}
+  .topo-ns li{margin:5px 0;padding-left:13px;position:relative;line-height:1.65}
+  .topo-ns li::before{content:"•";position:absolute;left:0;color:var(--accent)}
+  .topo-ns b{color:#0b3d6b}
+
+  /* §9 踩坑表：固定列宽，避免长标识符把“现象”挤成窄条 */
+  
+  
+  
+  
+  
+  
+  
+  
+  footer code{white-space:nowrap}
+
+  footer{color:var(--muted);font-size:12.5px;text-align:center;margin-top:6px;padding:18px 0 0;border-top:1px solid var(--line)}
+
+  @media (max-width:1080px){
+    aside{position:static;width:auto;height:auto;border-right:none;border-bottom:1px solid var(--line)}
+    nav.toc{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:0 10px;padding:10px 16px 18px}
+    main{margin-left:0;padding:18px 18px 60px;max-width:none}
+    #progress{left:0}
+    section{padding:2px 18px 20px}
+    header.hero{padding:24px 22px}
+  }
+  @media (max-width:760px){
+    .topo-row{grid-template-columns:1fr}
+    .topo-arrow{font-size:0}
+    .topo-arrow::after{content:"push / pull ↓";font-size:12px}
+  }
+  @media print{
+    body{background:#fff;font-size:11.5px}
+    aside,#progress{display:none}
+    main{margin:0;padding:0;max-width:none}
+    header.hero{box-shadow:none;border-radius:0}
+    section{border:none;padding:0;margin:0 0 8px;break-inside:auto}
+    h2{break-after:avoid;background:#eef3f9}
+    h3{break-after:avoid}
+    tr,pre,.box{break-inside:avoid}
+    .topo{break-inside:avoid}
+    table{font-size:9.6px}
+    pre{font-size:9px}
+    a{color:inherit;text-decoration:none}
+  }
+</style>
+</head>
+<body>
+<div id="progress"><i></i></div>
+<aside>
+  <div class="brand">
+    <div class="brand-kicker">OPIC · 3FS</div>
+    <div class="brand-title">运维新人培训</div>
+    <div class="brand-sub">架构 · 巡检 · 故障 · 升级 · safety<br>openEuler 24.03-LTS-SP1 基座</div>
+    <div class="brand-ver">v1.0 · 2026-11-17</div>
+  </div>
+  <nav class="toc">
+    <div class="grp">导航</div>
+    <a href="#s1"><span class="num">1</span>一句话认识 3FS</a>
+    <a href="#s2"><span class="num">2</span>环境地图</a>
+    <a href="#s2-2" class="sub">2.2 导航速查</a>
+    <a href="#s3"><span class="num">3</span>日常巡检</a>
+    <a href="#s3-2" class="sub">3.2 状态判读</a>
+    <a href="#s3-4" class="sub">3.4 每日清单</a>
+    <a href="#s4"><span class="num">4</span>数据面与挂载</a>
+    <a href="#s5"><span class="num">5</span>故障处置</a>
+    <a href="#s5-3" class="sub">5.3 admin-cli 通道</a>
+    <a href="#s6"><span class="num">6</span>升级怎么做</a>
+    <a href="#s7"><span class="num">7</span>day-2 operator</a>
+    <a href="#s8"><span class="num">8</span>实战练习</a>
+    <a href="#s9"><span class="num">9</span>安全红线</a>
+    <a href="#s10"><span class="num">10</span>命令速查</a>
+    <a href="#s11"><span class="num">11</span>文档索引</a>
+  </nav>
+</aside>
+<main>
+<header class="hero">
+  <h1>3FS 运维新人培训（Onboarding）</h1>
+  <p>把整套 3FS 运维讲成一张可操作地图：架构 → 环境 → 巡检 → 故障 → 升级 → 安全</p>
+  <div class="meta">
+    <div><b>适用</b>3FS 运维新人 / 值班人员</div>
+    <div><b>基线</b>oe-487d710 · helm rev5 · Ready 96/48</div>
+    <div><b>标签</b>Onboarding · Runbook · DRI</div>
+  </div>
+</header>
+<!-- ===== s1 ===== -->
+<section id="s1">
+<h2>1. 一句话认识 3FS</h2>
+<p>这是一个跑在 Kubernetes 上的分布式文件系统（RDMA 存储），由 <b>15 个 3FS 进程 + 一套 FDB 元数据数据库</b>组成。</p>
+<table><tr><th>组件</th><th>数量</th><th>角色</th><th>挂了会怎样</th></tr>
+<tr><td><code>mgmtd</code></td><td>2</td><td>集群大脑：节点注册、路由、chain 元数据主控</td><td>主控丢失则集群失联（靠 FDB 选主恢复）</td></tr>
+<tr><td><code>meta</code></td><td>3</td><td>元数据服务（无状态，状态在 FDB）</td><td>丢 2 个才不可用（RF2）</td></tr>
+<tr><td><code>storage</code></td><td>3</td><td>数据落地：每节点 2 盘 × 16 target</td><td>丢 1 个节点数据仍可读（RF2）</td></tr>
+<tr><td><code>fuse</code></td><td>3</td><td>挂载点：以 <code>/mnt/3fs</code> 提供给业务</td><td>单点重启不影响数据</td></tr>
+<tr><td><code>admin-cli</code></td><td>1</td><td>运维控制台（裸 Pod，不含在滚动里）</td><td>重建即可，不影响数据面</td></tr>
+<tr><td>FDB</td><td>8</td><td><code>fdb-meta-3fs-cluster-controller</code> + log×4 + storage×3</td><td>元数据数据库，最重要</td></tr>
+<tr><td>operator</td><td>1</td><td>day-2 控制面（ns <code>opic-system</code>）</td><td>缺失时集群照常跑，只是没有自动化</td></tr>
+</table>
+<div class="box info"><b>关键句</b>数据面在 storage 节点上走 <b>eRDMA</b>（RDMA over 网卡），管理面走 K8s 网络。用 TCP 替代 RDMA 会报 <code>7016 StorageClient::NoRDMAInterface</code> 起不来。验证数据面：<code>acceptance.sh --with-rdma</code> 看 <code>hw_rx_bytes_cnt</code> 是否随写入增长。</div>
+</section>
+<!-- ===== s2 ===== -->
+<section id="s2">
+<h2>2. 环境地图</h2>
+<h3 id="s2-1">2.1 三台机器</h3>
+<table><tr><th>角色</th><th>地址</th><th>说明</th></tr>
+<tr><td>K8s 节点 1</td><td><code>10.0.0.59</code>（master-01）</td><td>也运行 fuse/storage/meta/mgmtd Pod</td></tr>
+<tr><td>K8s 节点 2</td><td><code>10.0.0.60</code>（master-02）</td><td>同上</td></tr>
+<tr><td>K8s 节点 3</td><td><code>10.0.0.61</code>（master-03）</td><td>同上</td></tr>
+<tr><td>编译/镜像枢纽</td><td><code>10.26.8.157</code></td><td>源码编译、构建镜像、push registry；运维主战场</td></tr>
+<tr><td>registry</td><td><code>registry.opic-dev.ccoe.vip:18700/opic</code></td><td>私有镜像仓库</td></tr>
+</table>
+<p><b>登录 157</b>：<code>ssh root@10.26.8.157</code>（管理员保管 root 密码，勿外泄）。</p>
+<h3 id="s2-2">2.2 导航速查（157 上）</h3>
+<table><tr><th>想看</th><th>在哪</th></tr>
+<tr><td>集群当前状态</td><td><code>kubectl -n 3fs get tfsc 3fs -o wide</code></td></tr>
+<tr><td>全部 Pod</td><td><code>kubectl -n 3fs get pods -o wide</code></td></tr>
+<tr><td>升级/替换进度</td><td><code>kubectl -n 3fs get tfsu,tfsr</code></td></tr>
+<tr><td>镜像仓库</td><td><code>docker images registry.opic-dev.ccoe.vip:18700/opic/3fs-*</code></td></tr>
+<tr><td>chart 与 values</td><td><code>/opt/opic/3fs/chart/values.yaml</code>（线上权威）</td></tr>
+<tr><td>运维脚本</td><td><code>/opt/opic/3fs/scripts/</code></td></tr>
+<tr><td>文档（离线版）</td><td><code>/opt/opic/3fs/docs/</code></td></tr>
+<tr><td>源码 / 上游</td><td><code>/opt/3fs-build/3fs-upstream</code>（编译树）</td></tr>
+</table>
+</section>
+<!-- ===== s3 ===== -->
+<section id="s3">
+<h2>3. 日常巡检</h2>
+<h3 id="s3-1">3.1 一键看总览</h3>
+<pre><code><span class="c"># 健康聚合（operator 提供）：Ready + 96 targets + 48 chains，Conditions 全 True</span>
+kubectl -n 3fs get tfsc 3fs -o wide
+kubectl -n 3fs get tfsc 3fs -o jsonpath='{.status.phase}{" | targets="}{.status.targets}{"\n"}'</code></pre>
+<p>正常输出（2026-11-17 实测）：</p>
+<pre><code>NAME   PHASE   VERSION                        TARGETS   CHAINS
+3fs    Ready   250228-dev-1-999999-487d710d   96        48</code></pre>
+<h3 id="s3-2">3.2 状态判读速查表</h3>
+<table><tr><th>你看到的</th><th>含义</th><th>行动</th></tr>
+<tr><td><code>PHASE=Ready</code>、Conditions 全 True</td><td>一切正常</td><td>不用动</td></tr>
+<tr><td><code>TargetsHealthy=False</code></td><td>有 target 不在 <code>SERVING+UPTODATE</code></td><td>看 <code>status.targets</code> 的 offline 数</td></tr>
+<tr><td><code>NodesHealthy=False</code></td><td>有节点心跳断了</td><td>定位节点</td></tr>
+<tr><td><code>ProbeSucceeded=False</code></td><td>admin_cli 通道断了（admin-cli Pod 挂了/重建中）</td><td>看 admin-cli Pod</td></tr>
+<tr><td><code>PHASE=Degraded</code></td><td>上面任一条件为假</td><td>按 §5 故障处置</td></tr>
+</table>
+<h3 id="s3-3">3.3 数据盘水位（重点）</h3>
+<pre><code>ssh root@10.0.0.59 'df -P /mnt/data0 /mnt/data1'</code></pre>
+<p>三台都看。<b>&gt;80% 就要关注</b>，&gt;90% 会开始影响写入（storage target 会因磁盘满拒绝写入）。</p>
+<h3 id="s3-4">3.4 每天必做清单</h3>
+<ul class="chk">
+<li><code>kubectl -n 3fs get tfsc 3fs -o wide</code> 是 <code>Ready</code></li>
+<li><code>kubectl -n 3fs get pods -o wide</code> 无 <code>CrashLoopBackOff</code>/<code>ImagePullBackOff</code></li>
+<li>三节点数据盘水位 &lt;80%</li>
+<li>（可选）<code>kubectl -n 3fs get tfsu,tfsr</code> 确认无残留未完成任务</li>
+<li>若做过升级，检查 <code>/opt/opic/preflight-*/SUMMARY.txt</code> 归档</li>
+</ul>
+</section>
+<!-- ===== s4 ===== -->
+<section id="s4">
+<h2>4. 数据面与挂载</h2>
+<h3 id="s4-1">4.1 业务怎么访问</h3>
+<p>业务 Pod 通过 fuse 节点级挂载访问 3FS，路径恒为 <b><code>/mnt/3fs</code></b>。fuse 是 <code>DaemonSet</code>，每节点一个，不是 per-Pod sidecar（v1alpha1 未实现）。</p>
+<pre><code>kubectl -n 3fs get pods -l app.kubernetes.io/component=fuse
+kubectl -n 3fs exec fuse-3fs-&lt;xxx&gt; -- ls /mnt/3fs</code></pre>
+<h3 id="s4-2">4.2 读写一致性与 RDMA 验证</h3>
+<pre><code>bash /opt/opic/3fs/scripts/acceptance.sh oe-487d710 487d710d --with-io --with-rdma</code></pre>
+<ul>
+<li><code>--with-io</code>：fuse Pod 内写 1GiB（<code>oflag=direct</code>）→ 两次 <code>md5sum</code> 必须一致；</li>
+<li><code>--with-rdma</code>：写 512MiB 后检查某 storage 节点 <code>hw_rx_bytes_cnt</code> 增量 &gt; 0（证明走 eRDMA 而非 TCP 回退）。2026-11-17 实测 rx 增量约 +3.6 亿字节（362,418,744 B）。</li>
+</ul>
+</section>
+<!-- ===== s5 ===== -->
+<section id="s5">
+<h2>5. 故障处置</h2>
+<h3 id="s5-1">5.1 决策树（简版，完整版见手册 §6.3）</h3>
+<pre class="tree">发现异常
+ ├─ 是 target 层面 → kubectl -n 3fs get tfsc 3fs 看 offline/serving
+ │     先坐等 5 分钟（可能是单节点重启自愈）
+ │     未恢复 → 看 storage Pod / 节点磁盘 / 网络
+ ├─ 是节点层面 → 哪个节点脑裂（NodesHealthy=False）→ 看节点状态/网络
+ ├─ 是 admin-cli 层面 → 重建 admin-cli Pod（见 §5.3）→ 通道自愈
+ └─ 是 FDB 层面 → kubectl -n 3fs get fdb 看 health → 交给资深（FDB 是最后依赖）</pre>
+<h3 id="s5-2">5.2 通用第一反应</h3>
+<ol>
+<li><b>先看健康聚合</b>：<code>kubectl -n 3fs get tfsc 3fs -o yaml</code>（一次拿全 conditions/targets/nodes）；不要一上来就翻日志。</li>
+<li><b>记录现场</b>：<code>kubectl -n 3fs logs &lt;pod&gt; --tail=200</code>、<code>kubectl describe &lt;pod&gt;</code>，先截取再操作。</li>
+<li><b>小故障先等</b>：3FS 组件有自愈，10 分钟内先看状态变化。</li>
+<li>超过 10 分钟未恢复才按决策树介入；拿不准时把 <code>tfsc</code>/日志发给资深。</li>
+</ol>
+<h3 id="s5-3">5.3 admin-cli 通道坏了怎么办</h3>
+<pre><code><span class="c"># admin-cli 是裸 Pod、无控制器，删除后不会自动重建：</span>
+kubectl -n 3fs delete pod admin-cli-3fs --wait=false
+<span class="c"># 更稳妥：用脚本把 admin-cli 重新渲染并重建到指定 tag</span>
+bash /opt/opic/3fs/scripts/upgrade-refresh-admin-cli.sh &lt;当前tag&gt; --force</code></pre>
+<div class="box warn"><b>注意</b>删除裸 Pod 后是否自愈取决于重启策略（当前常驻）；升级后<b>必须</b>用脚本刷新，否则管控通道停在旧二进制。</div>
+<h3 id="s5-4">5.4 常见故障一页纸</h3>
+<table><tr><th>现象</th><th>根因（实测）</th><th>处理</th></tr>
+<tr><td><code>PHASE=Degraded</code></td><td>target 或节点健康条件为假</td><td>按 §5.1 决策树</td></tr>
+<tr><td>storage 起不来</td><td>数据盘 <code>hostPath</code> 未挂 / RDMA 接口缺失（<code>7016 NoRDMAInterface</code>）</td><td>检查组网与 <code>/mnt/data*</code></td></tr>
+<tr><td><code>ImagePullBackOff</code></td><td>节点拉不到 registry</td><td>检查 <code>/etc/containerd/certs.d/registry.opic-dev.ccoe.vip:18700</code> 与镜像 tag</td></tr>
+<tr><td>operator exec 无响应</td><td>admin-cli Pod 被删/重建</td><td>重建 admin-cli，等待自愈</td></tr>
+<tr><td>升级后 <code>list-nodes</code> 版本对不上</td><td>admin-cli 还是旧镜像（裸 Pod 不滚动）</td><td><code>upgrade-refresh-admin-cli.sh &lt;tag&gt; --force</code></td></tr>
+</table>
+</section>
+<!-- ===== s6 ===== -->
+<section id="s6">
+<h2>6. 升级怎么做</h2>
+<p>升级只在一处做决策：<b>新镜像 tag</b>。流程分三阶段，全部脚本化：</p>
+<pre><code><span class="c"># ① 门禁（T-3d / T-1d / T-30min 各一次）——任一 FAIL 即 NO-GO</span>
+bash /opt/opic/3fs/scripts/upgrade-preflight.sh &lt;新tag&gt; --rollback-tag &lt;旧tag&gt; --with-io
+
+<span class="c"># ② 执行（二选一）</span>
+<span class="c">#   路径 A（推荐，分批可控）：apply 一个 ThreeFSUpgrade CR</span>
+kubectl -n 3fs apply -f - &lt;&lt;'YAML'
+apiVersion: storage.opic.io/v1alpha1
+kind: ThreeFSUpgrade
+metadata: {name: roll-&lt;sha7&gt;, namespace: 3fs}
+spec: {clusterRef: {name: 3fs}, imageTag: oe-&lt;sha7&gt;, batchSize: 1, pauseSeconds: 30}
+YAML
+kubectl -n 3fs get tfsu -w
+<span class="c">#   路径 B（传统）：改 values → helm upgrade（详见 runbook §5.3）</span>
+
+<span class="c"># ③ 收尾（两条路径都要）</span>
+bash /opt/opic/3fs/scripts/upgrade-refresh-admin-cli.sh &lt;新tag&gt;
+bash /opt/opic/3fs/scripts/acceptance.sh &lt;新tag&gt; &lt;sha8&gt; --with-io --with-rdma</code></pre>
+<div class="box danger"><b>三条铁律</b>
+<ol>
+<li><b>admin-cli 必须单独刷新</b>——它是裸 Pod，不是滚动的一部分；不刷则管控通道和验收镜像检查都不过。</li>
+<li><b>operator 路径不改 values.yaml</b>——升级后要把 <code>chart/values.yaml</code> 的 <code>imageTag</code> 手工同步，否则下次 <code>helm upgrade</code> 会把镜像打回旧 tag。</li>
+<li><b>回滚时 <code>requireHealthyTargets: false</code></b>——集群已 Degraded 时默认健康门会把回滚卡死。</li>
+</ol></div>
+<p>详细的时间线、中止判据、回滚步骤见 <code>upgrade-runbook.md</code>（本仓库 docs）。</p>
+</section>
+<!-- ===== s7 ===== -->
+<section id="s7">
+<h2>7. day-2 operator</h2>
+<p>独立仓库 <code>Project-Opic/opic-3fs-operator</code>（Apache-2.0，API 组 <code>storage.opic.io/v1alpha1</code>）部署在 ns <code>opic-system</code>。它<b>不创建镜像、不规划 chain、不创建 workload</b>——只做三件事：</p>
+<table><tr><th>CR</th><th>干什么</th><th>特殊说明</th></tr>
+<tr><td><code>ThreeFSCluster</code> (tfsc)</td><td>健康聚合 + 版本上报</td><td>只读，60s 刷新</td></tr>
+<tr><td><code>ThreeFSUpgrade</code> (tfsu)</td><td>分批升级（partition 逐步下滚）</td><td>不改 values</td></tr>
+<tr><td><code>ThreeFSStorageReplacement</code> (tfsr)</td><td>storage 节点替换（尚无备用节点，未实战）</td><td>走 admin_cli，干 run 前可 dry-run</td></tr>
+</table>
+<h3 id="s7-2">7.2 怎么看它的状态</h3>
+<pre><code>kubectl -n opic-system get pods            <span class="c"># operator Pod（1 个）</span>
+kubectl -n 3fs get tfsc,tfsu,tfsr -o wide  <span class="c"># 三个 CR 的一行总览</span>
+kubectl -n 3fs describe tfsc 3fs           <span class="c"># 展开 Conditions</span>
+kubectl -n opic-system logs deploy/opic-3fs-operator --tail=40</code></pre>
+<h3 id="s7-3">7.3 边界（新人最容易越界的地方）</h3>
+<ul>
+<li><b>它不创建 mgmtd/meta/storage/fuse</b>——这些永远归 Helm 管。operator 只改镜像 + partition。</li>
+<li><b>所有集群操作都走 admin_cli</b>：operator 不直连 FDB、不写 hostPath。</li>
+<li><b>tfsu 完成 ≠ 升级完成</b>：还要刷新 admin-cli、验收、同步 values（见 §6）。</li>
+</ul>
+</section>
+<!-- ===== s8 ===== -->
+<section id="s8">
+<h2>8. 实战练习</h2>
+<table><tr><th>#</th><th>练习</th><th>验证标准</th><th>用时</th></tr>
+<tr><td>1</td><td><code>kubectl -n 3fs get tfsc 3fs -o wide</code> + 解释每个字段</td><td>能说出 Ready/96/48 的含义</td><td>10min</td></tr>
+<tr><td>2</td><td>看 <code>tfsc</code> yaml 的三个 Conditions</td><td>能解释为什么全 True</td><td>15min</td></tr>
+<tr><td>3</td><td>跑 <code>acceptance.sh oe-487d710 487d710d</code></td><td>输出全 PASS</td><td>20min</td></tr>
+<tr><td>4</td><td>跑 <code>upgrade-preflight.sh oe-487d710 --allow-same-tag --rollback-tag oe-1aabc71 --with-io</code></td><td>GO（WARN=1 属正常）</td><td>30min</td></tr>
+<tr><td>5</td><td>模拟一次空滚升级（tfsu 指当前 tag，观察 Succeeded 且 Pod UID 不变）</td><td>状态机跑通、不误动</td><td>40min</td></tr>
+<tr><td>6</td><td>用 <code>upgrade-refresh-admin-cli.sh &lt;tag&gt; --dry-run</code> 看会做什么</td><td>理解裸 Pod 刷新原理</td><td>15min</td></tr>
+<tr><td>7</td><td>演练故障：删 admin-cli Pod → tfsc 短暂 Degraded → 刷新自愈</td><td>掌握"重建通道"动作</td><td>20min</td></tr>
+</table>
+<div class="box warn"><b>提醒</b>练习 5、6、7 会触碰真实集群（namespace <code>3fs</code>），请在资深在场或业务冻结时段做；空滚也会写 <code>status</code>。</div>
+</section>
+<!-- ===== s9 ===== -->
+<section id="s9">
+<h2>9. 安全红线</h2>
+<ol>
+<li><b>root token 泄露 = root 权限</b>：<code>secret/root-token-3fs</code> 是 admin_cli 令牌，任何人拿它都可改集群。不进日志、不进截图。</li>
+<li><b>不随手删 CR/资源</b>：<code>tfsu</code> 是审计记录；<code>helm uninstall</code> 会连带清掉集群数据声明，不要尝试。</li>
+<li><b>不手工改线上 values.yaml 之外的东西</b>：chart 模板、FDB CR、<code>partition</code> 都有正确入口，别用 <code>edit</code> 绕过。</li>
+<li><b>回滚必须知道数据兼容性</b>：FDB 被新版本迁移后可能无法镜像回滚。升级前确认 <code>FoundationDBBackup</code> 是否配置。</li>
+<li><b>157 的 git 凭据是 org 级写权限</b>：<code>/root/.git-credentials</code> 只允许 root 读（已 <code>chmod 600</code>）。不要在 157 上跑别人给的脚本。</li>
+<li><b>报告用 <code>tfsc</code> 数据说话</b>：第一句应该是 <code>kubectl -n 3fs get tfsc 3fs -o wide</code> 的输出，而不是"好像挂了"。</li>
+</ol>
+</section>
+<!-- ===== s10 ===== -->
+<section id="s10">
+<h2>10. 常用命令速查</h2>
+<pre><code><span class="c"># 健康</span>
+kubectl -n 3fs get tfsc 3fs -o wide
+kubectl -n 3fs get pods -o wide
+kubectl -n opic-system get pods
+
+<span class="c"># 状态细看</span>
+kubectl -n 3fs get tfsc 3fs -o yaml | grep -A 20 status
+kubectl -n 3fs get tfsu,tfsr -o wide
+
+<span class="c"># admin_cli 直连（要有 token）</span>
+TOKEN=$(kubectl -n 3fs get secret root-token-3fs -o jsonpath='{.data.token}' | base64 -d)
+kubectl -n 3fs exec admin-cli-3fs -- admin_cli --cfg /etc/3fs/admin_cli.toml \
+  --config.cluster_id=containerized --config.user_info.token="$TOKEN" list-nodes
+
+<span class="c"># 验收 / 门禁 / 刷新（全套运维三件套）</span>
+bash /opt/opic/3fs/scripts/acceptance.sh oe-487d710 487d710d --with-io --with-rdma
+bash /opt/opic/3fs/scripts/upgrade-preflight.sh oe-487d710 --rollback-tag oe-1aabc71 --with-io
+bash /opt/opic/3fs/scripts/upgrade-refresh-admin-cli.sh oe-487d710 --dry-run
+
+<span class="c"># 数据盘</span>
+ssh root@10.0.0.59 'df -P /mnt/data0 /mnt/data1'</code></pre>
+</section>
+<!-- ===== s11 ===== -->
+<section id="s11">
+<h2>11. 相关文档索引</h2>
+<table><tr><th>文档</th><th>内容</th><th>何时读</th></tr>
+<tr><td>本文</td><td>新人地图：架构/巡检/故障/升级/safety</td><td>入职第一天</td></tr>
+<tr><td><code>3fs-deployment-guide.md</code></td><td>装机和部署全流程、chart 改造点、源码流水线</td><td>第一次装机/排障深入时</td></tr>
+<tr><td><code>3fs-lifecycle-handbook.md</code></td><td>全生命周期 + 投产检查表 + 22 条踩坑</td><td>每周翻一遍踩坑表</td></tr>
+<tr><td><code>upgrade-runbook.md</code></td><td>升级窗口全流程（门禁/中止/回滚）</td><td>参与升级前必读</td></tr>
+<tr><td><code>upstream-sync.md</code></td><td>上游同步 8 步 + tag 策略</td><td>涉及源码基线时</td></tr>
+<tr><td><code>decisions.md</code></td><td>D1/D2/D3 架构决策</td><td>想理解"为什么"时</td></tr>
+<tr><td>opic-3fs-operator 仓库</td><td>operator 设计/roadmap/samples</td><td>想深入 day-2 时</td></tr>
+</table>
+<p>本文内容截至 2026-11-17（集群版本、镜像 tag、实测数据）。发现与线上不符时，以 <code>kubectl</code> /「版本对应表」为准，并向文档维护者反馈更新。</p>
+</section>
+<footer>
+  3FS 运维新人培训 · v1.0 · 2026-11-17 · 事实源：<code>docs/opic-k8s/onboarding.md</code>
+</footer>
+</main>
+<script>
+(function(){
+  var aside = document.querySelector('aside');
+  var links = Array.prototype.slice.call(document.querySelectorAll('nav.toc a'));
+  var items = links.map(function(a){
+    var id = a.getAttribute('href').slice(1);
+    var el = document.getElementById(id);
+    return el ? {a:a, el:el} : null;
+  }).filter(Boolean);
+  var bar = document.querySelector('#progress > i');
+  var lastActive = null;
+
+  function update(){
+    var y = window.scrollY + 150;
+    var active = items[0];
+    for (var i=0;i<items.length;i++){ if (items[i].el.offsetTop <= y) active = items[i]; }
+    links.forEach(function(a){ a.classList.remove('active'); });
+    if (active) active.a.classList.add('active');
+
+    // 侧栏跟随当前章节（仅固定侧栏模式下）
+    if (active && active.a !== lastActive && aside &&
+        window.getComputedStyle(aside).position === 'fixed') {
+      lastActive = active.a;
+      var r = active.a.getBoundingClientRect();
+      var ar = aside.getBoundingClientRect();
+      if (r.top < ar.top + 70 || r.bottom > ar.bottom - 24) {
+        aside.scrollTop += r.top - ar.top - Math.min(220, ar.height / 3);
+      }
+    }
+
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    if (bar) bar.style.width = (h > 0 ? Math.min(100, window.scrollY / h * 100) : 0) + '%';
+  }
+  window.addEventListener('scroll', update, {passive:true});
+  window.addEventListener('resize', update);
+  update();
+})();
+</script>
+</body>
+</html>
