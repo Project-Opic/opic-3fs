@@ -873,6 +873,9 @@ bash /opt/opic/3fs/scripts/acceptance.sh oe-487d710 487d710d --with-rdma</code><
 <code>EXPECTED_TARGETS</code>(96)、<code>EXPECTED_CHAINS</code>(48)、
 <code>EXPECTED_NODES</code>(<code>MGMTD=2 META=3 STORAGE=3</code>)。本环境三种模式均已实测通过
 （<code>--with-rdma</code> 512MiB 写 → eRDMA rx +326 MB）。各判据定义见 §7.1 表，脚本只是把同一组命令固化。</p>
+<p>升级窗口的完整流程（门禁、分批、中止判据、回滚）见
+<a href="upgrade-runbook.md"><code>upgrade-runbook.md</code></a>：升级前先跑 <code>upgrade-preflight.sh</code>，
+升级后先跑 <code>upgrade-refresh-admin-cli.sh</code>（admin-cli 是裸 Pod，不会随 helm 滚动），再跑本脚本。</p>
 
 <h3 id="s7-3">7.3 本轮实测记录（2026-11-17）</h3>
 <table>

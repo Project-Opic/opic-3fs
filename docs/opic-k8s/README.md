@@ -11,6 +11,7 @@
 | [`3fs-lifecycle-handbook.md`](3fs-lifecycle-handbook.md) / [`.html`](3fs-lifecycle-handbook.html) | **全生命周期手册**（培训 + 投产）：软硬件环境、技术方案、编译、镜像、部署、验收、运维、踩坑、投产检查表 |
 | [`3fs-deployment-guide.md`](3fs-deployment-guide.md) / [`.html`](3fs-deployment-guide.html) | 容器化部署指南：节点前置、FDB、chart 改造点、验收、源码流水线 |
 | [`decisions.md`](decisions.md) | 架构决策记录：为何不融合 fork 的 `super/` 构建、为何不引入 Aliyun 3FS operator CRD、day-2 自动化为何独立成仓 |
+| [`upgrade-runbook.md`](upgrade-runbook.md) | 升级窗口执行手册：时间线、门禁、operator/helm 两条路径、中止判据、回滚、实测基线、记录模板 |
 | [`upstream-sync.md`](upstream-sync.md) | 上游 `deepseek-ai/3FS` 同步流程：体检脚本、rebase、补丁、重编、tag 策略、冲突预期 |
 
 `.md` 是事实源，`.html` 是同内容的单文件离线版（固定侧栏目录 + scrollspy + 打印样式），
@@ -23,7 +24,7 @@
 | [`README.md`](../../deploy/opic-k8s/README.md) | 部署速查：拓扑、RDMA 前置、存储、部署顺序、镜像、踩坑、当前状态 |
 | [`chart/`](../../deploy/opic-k8s/chart) | HA Helm chart（`values.yaml` + 9 个模板：fdb/mgmtd/meta/storage/fuse/admin-cli/init-job/pdb） |
 | [`manifests/`](../../deploy/opic-k8s/manifests) | local-path-provisioner、FDB operator（含补漏 Role）、3 个 FDB CRD |
-| [`scripts/`](../../deploy/opic-k8s/scripts) | openEuler 编译镜像 `3fs-builder-oe.Dockerfile`、`oe-pack/` 运行镜像与 bake、`build-3fs-oe-images.sh` 三段流水线、`upgrade-3fs-images.sh`、`acceptance.sh` 验收、`check-config-drift.py` 升级前体检、`sync-upstream.sh` 上游同步、`install-erdma-driver.sh` |
+| [`scripts/`](../../deploy/opic-k8s/scripts) | openEuler 编译镜像 `3fs-builder-oe.Dockerfile`、`oe-pack/` 运行镜像与 bake、`build-3fs-oe-images.sh` 三段流水线、`upgrade-3fs-images.sh`、`upgrade-preflight.sh` 升级门禁、`upgrade-refresh-admin-cli.sh` 管控通道刷新、`acceptance.sh` 验收、`check-config-drift.py` 升级前体检、`sync-upstream.sh` 上游同步、`sync-mirror.sh` 镜像机同步、`install-erdma-driver.sh` |
 
 ## 版本对应
 

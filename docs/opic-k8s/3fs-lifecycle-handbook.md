@@ -683,6 +683,10 @@ bash /opt/opic/3fs/scripts/acceptance.sh oe-487d710 487d710d --with-rdma
 （`--with-rdma` 512MiB 写 → eRDMA rx +326 MB）。
 
 各判据的定义仍见 §7.1 表，脚本只是把同一组命令固化，避免手抄出错。
+
+> 升级窗口的完整流程（门禁、分批、中止判据、回滚）见
+> [`upgrade-runbook.md`](upgrade-runbook.md)；升级前先跑 `upgrade-preflight.sh`，
+> 升级后先跑 `upgrade-refresh-admin-cli.sh`（admin-cli 是裸 Pod，不会随 helm 滚动），再跑本脚本。
 ### 7.3 本轮实测记录（2026-11-17）
 
 | 项 | 第一轮（fork/ubuntu） | 第二轮（上游/openEuler） |
