@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3FS 容器化部署指南（HA · RDMA）</title>
+<style>
+  :root{
+    --ink:#1a2332; --muted:#5b6b7e; --line:#dde4ec; --bg:#f6f8fb; --card:#ffffff;
+    --accent:#0b66c3; --accent-soft:#e8f2fd; --warn:#b45309; --warn-soft:#fef3c7;
+    --ok:#047857; --ok-soft:#ecfdf5; --code-bg:#0f172a; --code-ink:#e2e8f0;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;color:var(--ink);background:var(--bg);
+    font:15px/1.75 -apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;}
+  .wrap{max-width:1080px;margin:0 auto;padding:28px 40px 80px;}
+  header.hero{background:linear-gradient(135deg,#0b3d6b,#0b66c3);color:#fff;border-radius:14px;
+    padding:34px 38px;margin-bottom:26px;}
+  header.hero h1{margin:0 0 10px;font-size:28px;letter-spacing:.5px;}
+  header.hero p{margin:4px 0;color:#dbeafe;font-size:14px;}
+  .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:18px;}
+  .meta div{background:rgba(255,255,255,.12);border-radius:8px;padding:9px 14px;font-size:13px;}
+  .meta b{color:#fff;display:block;font-size:12px;opacity:.85;font-weight:600;}
+  nav.toc{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 26px;margin-bottom:30px;}
+  nav.toc h2{margin:0 0 10px;font-size:16px;color:var(--accent);}
+  nav.toc ol{margin:0;padding-left:22px;columns:2;column-gap:40px;}
+  nav.toc li{margin:3px 0;}
+  nav.toc a{color:var(--ink);text-decoration:none;border-bottom:1px dotted var(--accent);}
+  h2{font-size:21px;margin:42px 0 14px;padding:10px 14px;background:var(--accent-soft);
+    border-left:5px solid var(--accent);border-radius:6px;}
+  h3{font-size:16.5px;margin:26px 0 10px;color:#0b3d6b;}
+  p{margin:8px 0;}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:8px 30px 26px;margin-bottom:18px;}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:13.5px;background:#fff;}
+  th,td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top;}
+  th{background:#eef3f9;font-weight:600;white-space:nowrap;}
+  tr:nth-child(even) td{background:#fafcfe;}
+  code{font-family:"SF Mono",Menlo,Consolas,monospace;background:#eef2f7;border:1px solid #e2e8f0;
+    border-radius:4px;padding:1px 5px;font-size:12.8px;color:#0f3a63;}
+  pre{background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:16px 18px;
+    overflow-x:auto;font-size:12.8px;line-height:1.6;}
+  pre code{background:none;border:none;color:inherit;padding:0;}
+  pre .c{color:#7dd3fc;}          /* 注释/提示 */
+  pre .k{color:#fbbf24;}          /* 关键行 */
+  pre .bad{color:#fca5a5;}        /* 破坏性/报错 */
+  .box{border-radius:9px;padding:12px 16px;margin:12px 0;font-size:14px;}
+  .box b{display:block;margin-bottom:4px;}
+  .warn{background:var(--warn-soft);border:1px solid #fcd34d;color:#78350f;}
+  .ok{background:var(--ok-soft);border:1px solid #a7f3d0;color:#065f46;}
+  .info{background:var(--accent-soft);border:1px solid #bfdbfe;color:#0c4a6e;}
+  .tree{background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:16px 18px;
+    font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12.3px;line-height:1.55;
+    white-space:pre;overflow-x:auto;}
+  .flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:14px 0;}
+  .flow div{background:var(--accent-soft);border:1px solid #bfdbfe;border-radius:8px;
+    padding:10px 12px;font-size:13px;text-align:center;}
+  .flow b{color:#0b3d6b;display:block;}
+  .chk li{margin:6px 0;}
+  footer{color:var(--muted);font-size:12.5px;text-align:center;margin-top:30px;}
+  @media print{
+    body{background:#fff} .wrap{max-width:none;padding:0}
+    section{border:none;padding:0;break-inside:avoid-page}
+    nav.toc{columns:2}
+    h2{break-after:avoid}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <h1>3FS 容器化部署指南（HA · RDMA）</h1>
+  <p>DeepSeek File System · Kubernetes 高可用部署 · eRDMA 数据面 · 从新人培训到投产验收</p>
+  <div class="meta">
+    <div><b>文档版本</b>v1.0（2026-11-16）</div>
+    <div><b>适用对象</b>新人培训 / 部署实施 / 投产验收</div>
+    <div><b>基线环境</b>opic-uat-k8s · K8s v1.36.3 · Cilium 1.17.4</div>
+    <div><b>UAT 状态</b>已验收：2 MGMTD / 3 META / 3 STORAGE / 96 target，RDMA 1GiB 读写一致；镜像已切换源码构建版（§8）</div>
+  </div>
+</header>
+
+<nav class="toc">
+  <h2>目录</h2>
+  <ol>
+    <li><a href="#s1">3FS 简介</a></li>
+    <li><a href="#s2">架构与 HA 设计</a></li>
+    <li><a href="#s3">环境要求</a></li>
+    <li><a href="#s4">部署流程</a></li>
+    <li><a href="#s5">验收清单</a></li>
+    <li><a href="#s6">运维手册</a></li>
+    <li><a href="#s7">踩坑记录（22 条）</a></li>
+    <li><a href="#s10">源码编译与镜像流水线</a></li>
+    <li><a href="#s8">投产检查表</a></li>
+    <li><a href="#s9">附录</a></li>
+  </ol>
+</nav>
+
+<!-- ============ 1 ============ -->
+<section id="s1">
+<h2>1. 3FS 简介</h2>
+<p>3FS（DeepSeek File System）是面向 AI 训练负载的高性能分布式文件系统：</p>
+<ul>
+  <li><b>数据面走 RDMA</b>（RoCE v2），管理面为 serde RPC；</li>
+  <li>元数据存于 <b>FoundationDB（FDB）</b>，meta 服务本身无状态；</li>
+  <li>存储目标（target）直接落在节点本地 NVMe 盘的 xfs 文件系统上；</li>
+  <li>客户端通过 <b>FUSE</b> 挂载（每节点一个挂载点）。</li>
+</ul>
+<h3>组件一览</h3>
+<table>
+  <tr><th>组件</th><th>作用</th><th>是否必选</th></tr>
+  <tr><td>mgmtd</td><td>集群管理 / 路由 / 链表（chain table），支持 main/backup 双实例</td><td>必选</td></tr>
+  <tr><td>meta</td><td>文件系统元数据服务（inode/目录/权限），无状态</td><td>必选</td></tr>
+  <tr><td>storage</td><td>数据 target 服务，读写 chunk</td><td>必选</td></tr>
+  <tr><td>fuse</td><td>客户端挂载进程</td><td>使用方需要</td></tr>
+  <tr><td>admin-cli / init</td><td>管理工具 / 集群初始化 Job</td><td>必选（初始化）</td></tr>
+  <tr><td>FoundationDB</td><td>元数据 KV 底座（第三方）</td><td>必选</td></tr>
+  <tr><td>ClickHouse + monitor_collector + Grafana</td><td>监控指标存储 / 采集 / 看板</td><td><b>可选</b>（官方容器 chart 不含，指标默认落日志）</td></tr>
+</table>
+<div class="box info"><b>常见疑问</b>
+集群中找不到 ClickHouse <b>不算漏装</b>——它属于可选监控栈。本部署按官方容器 chart 基线，
+所有组件监控 reporter 均为 <code>type='log'</code>（指标落日志），3FS 功能不依赖它。</div>
+</section>
+
+<!-- ============ 2 ============ -->
+<section id="s2">
+<h2>2. 架构与 HA 设计</h2>
+<h3>2.1 部署拓扑（3 节点 master 复用为工作节点）</h3>
+<div class="tree">┌──────────────── opic-uat-k8s（Cilium，pod CIDR 10.68.0.0/16）────────────────┐
+│ master-01 (10.0.0.59)     master-02 (10.0.0.60)     master-03 (10.0.0.61)     │
+│  ├ nvme2n1→/mnt/data0      ├ nvme2n1→/mnt/data0      ├ nvme2n1→/mnt/data0     │
+│  ├ nvme3n1→/mnt/data1      ├ nvme3n1→/mnt/data1      ├ nvme3n1→/mnt/data1     │
+│  └ eth1=10.0.0.159 (eRDMA) └ eth1=10.0.0.160 (eRDMA) └ eth1=10.0.0.161 (eRDMA)│
+│                                                                              │
+│ ns=3fs:                                                                      │
+│  mgmtd-3fs-{1,2}(STS,硬反亲和,PDB)   meta-3fs-{100..102}(STS×3)               │
+│  storage-3fs-{10000..10002}(STS×3)   fuse-3fs(DaemonSet×3 → /mnt/3fs)         │
+│  admin-cli-3fs(Pod)  init-3fs(Job, post-install hook)                        │
+│  fdb-meta-3fs-*(FDB 8 pod: 1cc + 4log + 3storage, PVC=local-path 16Gi)       │
+│ ns=fdb:                fdb-kubernetes-operator ×2（leader election）          │
+│ ns=local-path-storage: local-path-provisioner ×1                             │
+│                                                                              │
+│ RDMA 数据面：pod 内 QP ↔ 对端 GID（::ffff:&lt;eth1 IP&gt;），L2 走 10.0.0.0/24     │
+└──────────────────────────────────────────────────────────────────────────────┘</div>
+
+<h3>2.2 HA 设计（逐组件）</h3>
+<table>
+  <tr><th>组件</th><th>副本</th><th>HA 机制</th><th>调度约束</th></tr>
+  <tr><td>FDB 集群</td><td>8 pod（1cc + 4log + 3storage）</td><td><code>redundancy_mode: double</code>（RF2）；<code>faultDomain: kubernetes.io/hostname</code>，3 coordinator 自动分散 3 节点</td><td>软反亲和（pod 数＞节点数，允许故障重排）</td></tr>
+  <tr><td>FDB operator</td><td>2</td><td>leader election（leases）</td><td>软反亲和</td></tr>
+  <tr><td>MGMTD</td><td>2（main/backup）</td><td>FDB lease 选主，primary 自动漂移，node_id = pod 序号</td><td><b>硬</b>反亲和 + PDB minAvailable=1</td></tr>
+  <tr><td>META</td><td>3</td><td>无状态，元数据在 FDB</td><td>硬反亲和 + PDB minAvailable=2</td></tr>
+  <tr><td>STORAGE</td><td>3</td><td>数据 RF=2（replicationFactor=2），单节点故障不丢数据</td><td>硬反亲和 + PDB minAvailable=2</td></tr>
+  <tr><td>FUSE</td><td>DaemonSet ×3</td><td>每节点独立挂载，节点故障自愈</td><td>—</td></tr>
+</table>
+<div class="box info"><b>硬反亲和的取舍</b>
+初始调度强制“1 节点 1 副本”；节点宕机时该组件少一副本（其余继续服务），节点恢复后自动回归。
+投产节点数 ≥ 副本数时同样成立。</div>
+
+<h3>2.3 RDMA 数据面（关键设计）</h3>
+<ul>
+  <li>3FS <b>不使用 rdma_cm</b>：客户端先与对端 <code>IBConnectService</code>（serde over TCP，同端口 8000）交换 QP/GID，再直连 QP 传输数据；</li>
+  <li>客户端 <code>queryRoCEv2GID()</code> 选本机 GID：<b>要求类型 <code>RoCE v2</code> 且非链路本地</b>，即 <code>::ffff:&lt;eth1 IP&gt;</code>（IPv4 映射 GID）；</li>
+  <li>pod 只需宿主机 <code>/dev/infiniband</code>（chart 内置 hostPath + privileged），<b>不需要</b> ACK eRDMA device plugin、不需要 hostNetwork；</li>
+  <li>eRDMA 为 L2 语义：所有节点 eth1 必须同二层（本环境 10.0.0.0/24）。</li>
+</ul>
+</section>
+
+<!-- ============ 3 ============ -->
+<section id="s3">
+<h2>3. 环境要求</h2>
+<table>
+  <tr><th>项</th><th>要求</th><th>本环境</th></tr>
+  <tr><td>K8s</td><td>≥1.30（pod-index label）、无 ACK 依赖</td><td>v1.36.3（kubeasz）</td></tr>
+  <tr><td>CNI</td><td>任意（pod 网络仅承载控制面 TCP）</td><td>Cilium 1.17.4</td></tr>
+  <tr><td>节点</td><td>≥3；每节点 2 块<b>裸盘</b>（无文件系统、未挂载）做数据盘</td><td>nvme2n1 / nvme3n1（500G ×2 ×3 节点）</td></tr>
+  <tr><td>RDMA</td><td>每节点 1 张 eRDMA 网卡（eth1），同二层</td><td>eth1 = 10.0.0.159/.160/.161</td></tr>
+  <tr><td>eRDMA 驱动</td><td>官方 <code>erdma_installer-latest</code> 且 <b>compat_mode=Y</b></td><td>见 §4.2</td></tr>
+  <tr><td>镜像仓库</td><td>集群可达的私有 registry</td><td><code>easzlab.io.local:5000</code>（=157:5000）</td></tr>
+  <tr><td>工具</td><td>helm v3、kubectl、docker（中转机）</td><td>157（10.0.0.57）</td></tr>
+  <tr><td>sysctl</td><td><code>fs.aio-max-nr ≥ 67108864</code></td><td><code>/etc/sysctl.d/99-3fs.conf</code></td></tr>
+</table>
+</section>
+
+<!-- ============ 4 ============ -->
+<section id="s4">
+<h2>4. 部署流程</h2>
+
+<h3>4.1 节点准备（每节点执行）</h3>
+<pre><code><span class="bad"># ⚠️ 数据盘格式化是破坏性操作——确认盘上无数据、未挂载才执行 mkfs！</span>
+for spec in <span class="k">"nvme2n1:data0"</span> <span class="k">"nvme3n1:data1"</span>; do
+  dev=${spec%%:*}; mnt=${spec##*:}
+  blkid /dev/$dev &gt;/dev/null 2&gt;&amp;1 || mkfs.xfs -f -L 3fs-$dev /dev/$dev
+  mkdir -p /mnt/$mnt
+  mountpoint -q /mnt/$mnt || mount -o noatime,nodiratime /dev/$dev /mnt/$mnt
+  grep "3fs-$dev" /etc/fstab || \
+    echo "UUID=$(blkid -o value -s UUID /dev/$dev) /mnt/$mnt xfs defaults,noatime,nodiratime 0 0" &gt;&gt; /etc/fstab
+done
+mkdir -p /mnt/3fs
+
+<span class="c"># AIO 限制（3FS 存储引擎需要）</span>
+echo "fs.aio-max-nr = 67108864" &gt; /etc/sysctl.d/99-3fs.conf &amp;&amp; sysctl -p /etc/sysctl.d/99-3fs.conf
+
+<span class="c"># eRDMA 驱动后，验证（详见 §4.2）</span>
+ls /sys/class/infiniband/erdma_0/ports/1/gid_attrs/types/1   <span class="c"># 应输出 RoCE v2</span>
+cat /sys/class/infiniband/erdma_0/ports/1/gids/1              <span class="c"># 应输出 ::ffff:&lt;eth1 IP&gt;</span></code></pre>
+
+<h3>4.2 安装官方 eRDMA 驱动（<code>deploy/opic-k8s/scripts/install-erdma-driver.sh</code>）</h3>
+<pre><code>cd /root/erdma-install/erdma_installer
+export ERDMA_CM_NO_BOUND_IF=1 ERDMA_FORCE_MAD_ENABLE=1
+./install.sh --batch                    <span class="c"># DKMS 构建：erdma + rdma-core + eadm，约 5~8 分钟</span>
+echo "compat_mode=Y" &gt; /etc/modprobe.d/erdma-compat.conf
+cat /sys/module/erdma/parameters/compat_mode | grep -q Y || { rmmod erdma; modprobe erdma compat_mode=Y; }</code></pre>
+<div class="box warn"><b>为什么必须 compat_mode=Y</b>
+默认参数下 GID 表只有一条 MAC 基 <code>IB/RoCE v1</code>；3FS 的 <code>queryRoCEv2GID()</code> 只认 <code>RoCE v2</code> 类型，
+找不到直接 FATAL（IBDeviceNotFound）。开启后 GID 1 = <code>::ffff:&lt;eth1 IP&gt;</code>（IPv4 映射、可路由、RoCE v2），
+正好被 3FS 选中。此步骤与 ACK <code>ack-erdma-controller preferDriver=compat</code> 等效；脚本已做幂等。</div>
+
+<h3>4.3 镜像入库（中转机 157 → 本地 registry）</h3>
+<div class="box info"><b>2026-11-17 起</b>
+3FS 六镜像已改为源码编译并推送 Harbor <code>registry.opic-dev.ccoe.vip:18700/opic/</code>（见 §8）。
+下表保留首次交付的历史路径（旧 <code>:dev</code> 镜像仍在本地 registry 作为回滚基线）。</div>
+<table>
+  <tr><th>镜像</th><th>来源</th><th>本地 tag</th></tr>
+  <tr><td><code>3fs-{mgmtd,meta,storage,fuse,admin-cli,init}:dev</code>（6 个）</td><td>公网 ACR <code>registry.cn-beijing.aliyuncs.com/huweiwen-test/3fs-*:dev</code>（fork 官方构建）</td><td><code>easzlab.io.local:5000/huweiwen-test/3fs-*:dev</code></td></tr>
+  <tr><td><code>fdb-kubernetes-operator:v2.0.0</code> / <code>foundationdb:7.1.61</code> / <code>foundationdb-kubernetes-sidecar:7.1.61-1</code></td><td>docker.io（经 <code>docker.1panel.live</code> 镜像站）</td><td><code>easzlab.io.local:5000/foundationdb/*</code></td></tr>
+  <tr><td><code>local-path-provisioner:v0.0.28</code> / <code>busybox:1.36</code></td><td>docker.io（经 1panel）</td><td><code>easzlab.io.local:5000/...</code></td></tr>
+</table>
+<pre><code><span class="c"># 节点侧导出（containerd 镜像 → tar）</span>
+ctr -n k8s.io images export /tmp/3fs-mgmtd.tar \
+    registry.cn-beijing.aliyuncs.com/huweiwen-test/3fs-mgmtd:dev
+
+<span class="c"># 157 侧：load → tag → push</span>
+docker load -i 3fs-mgmtd.tar
+docker tag registry.cn-beijing.aliyuncs.com/huweiwen-test/3fs-mgmtd:dev \
+           127.0.0.1:5000/huweiwen-test/3fs-mgmtd:dev
+docker push 127.0.0.1:5000/huweiwen-test/3fs-mgmtd:dev</code></pre>
+<div class="box warn"><b>注意</b>
+节点 /etc/hosts 需有 <code>10.0.0.57 easzlab.io.local</code>；导出<b>不要加 --all-platforms</b>
+（ACR 镜像带 attestation 清单，未下载的 blob 会导致导出报 content not found）。</div>
+
+<h3>4.4 安装 local-path-provisioner（FDB 的 PVC 供给）</h3>
+<pre><code>kubectl apply -f manifests/local-path-provisioner.yaml
+kubectl -n local-path-storage get pods   <span class="c"># 1/1 Running</span>
+kubectl get sc local-path                <span class="c"># WaitForFirstConsumer / Delete</span></code></pre>
+<p>定制点：镜像改本地 registry；<code>nodePathMap</code> 指向 <code>/mnt/data0/local-path-provisioner</code>；
+helperPod 改本地 busybox（默认 busybox 走 docker.io 不可达）。</p>
+
+<h3>4.5 安装 FDB CRD 与 operator（namespace <code>fdb</code>）</h3>
+<pre><code>kubectl apply -f manifests/fdb-operator/apps.foundationdb.org_foundationdbclusters.yaml
+kubectl apply -f manifests/fdb-operator/apps.foundationdb.org_foundationdbbackups.yaml
+kubectl apply -f manifests/fdb-operator/apps.foundationdb.org_foundationdbrestores.yaml
+kubectl apply -f manifests/fdb-operator.yaml
+kubectl -n fdb get pods   <span class="c"># 2/2 Running（双副本 + leader election）</span></code></pre>
+<p>定制点：镜像改本地 registry；双副本 + 软反亲和；
+<b>补缺失的 <code>Role/fdb-kubernetes-operator-manager-role</code></b>（上游只写 RoleBinding，
+leader election 拿不到锁 → operator 完全不调谐，属官方文件 bug）。</p>
+
+<h3>4.6 3FS chart 相对上游的改造点（<code>deploy/opic-k8s/chart/</code>）</h3>
+<table>
+  <tr><th>改造</th><th>原因</th></tr>
+  <tr><td>镜像统一 <code>easzlab.io.local:5000</code>，<code>imagePullPolicy: IfNotPresent</code></td><td>无外网依赖；镜像已预热</td></tr>
+  <tr><td>删除 <code>sc.yaml</code>（ACK 云盘 SC）、删除全部 <code>aliyun/erdma</code> 资源</td><td>无 ACK CSI / device plugin</td></tr>
+  <tr><td>storage 的 volumeClaimTemplates → <b>hostPath</b> /mnt/data0、/mnt/data1</td><td>数据落本地 NVMe 裸盘</td></tr>
+  <tr><td>pod 显式挂载 <code>/dev/infiniband</code>（只读 hostPath）+ privileged</td><td>保证任何 runtime 下 RDMA 设备可见</td></tr>
+  <tr><td><code>mgmtdReplicas=2</code>、<code>metaReplicas=3</code>（上游 2）</td><td>HA 要求</td></tr>
+  <tr><td>全组件反亲和（mgmtd/meta/storage 硬、FDB 软）+ 3 个 PDB</td><td>HA</td></tr>
+  <tr><td>fuse：裸 Pod → <b>DaemonSet</b></td><td>节点级故障自愈</td></tr>
+  <tr><td>各 client 配置 <code>max_sge = 1</code></td><td>eRDMA 设备 max_sge=1（坑 #8）</td></tr>
+  <tr><td>FDB CR：<code>imageType: split</code>、<code>redundancy_mode: double</code>、faultDomain=hostname、本地镜像、<code>local-path</code></td><td>operator v2 语义 + 本地化</td></tr>
+  <tr><td>保持 RDMA 强制（RDMA:// 地址），不设 allow_no_usable_devices</td><td>投产要求 RDMA，失败即暴露</td></tr>
+</table>
+
+<h3>4.7 安装 3FS（namespace <code>3fs</code>）</h3>
+<pre><code>helm install 3fs /opt/opic/3fs/chart -n 3fs --create-namespace --timeout 30m</code></pre>
+<div class="flow">
+  <div><b>① 等 FDB 就绪</b>ConfigMap fdb-meta-3fs-config</div>
+  <div><b>② 等 mgmtd primary</b>FDB lease 选主</div>
+  <div><b>③ init-cluster</b>建文件系统根</div>
+  <div><b>④ 等 3 STORAGE 注册</b>RDMA 心跳</div>
+  <div><b>⑤ create-target</b>RDMA 建目标</div>
+  <div><b>⑥ upload-chains</b>链表 + root token</div>
+</div>
+<div class="box warn"><b>若 helm install --wait 超时失败</b>
+资源已装但 hook 未跑/未完成时，按 §6.4 手动补 init Job（helm template -n 3fs）。</div>
+</section>
+
+<!-- ============ 5 ============ -->
+<section id="s5">
+<h2>5. 验收清单</h2>
+<table>
+  <tr><th>#</th><th>检查项</th><th>命令</th><th>期望</th></tr>
+  <tr><td>1</td><td>全 pod Running</td><td><code>kubectl -n 3fs get pods</code></td><td>20 pod 全 Running</td></tr>
+  <tr><td>2</td><td>节点注册</td><td>admin-cli <code>list-nodes</code></td><td>2 MGMTD（1 PRIMARY）/ 3 META / 3 STORAGE 均 HEARTBEAT_CONNECTED</td></tr>
+  <tr><td>3</td><td>target 全在线</td><td>admin-cli <code>list-targets</code></td><td>96 条 UPTODATE（48 chain × RF2）</td></tr>
+  <tr><td>4</td><td>容量可见</td><td>meta 日志 <code>FileHelper statFs</code></td><td>cap ≈ 2.9TiB（6×500G）</td></tr>
+  <tr><td>5</td><td>挂载</td><td>每节点 <code>mount | grep 3fs; ls /mnt/3fs</code></td><td><code>fuse.hf3fs</code> + <code>3fs-virt</code></td></tr>
+  <tr><td>6</td><td>读写</td><td>§6.2 写读脚本</td><td>MD5 一致</td></tr>
+  <tr><td>7</td><td>FDB 健康</td><td><code>kubectl -n 3fs get fdb -o wide</code></td><td>RECONCILED / AVAILABLE / FULLREPLICATION = true</td></tr>
+  <tr><td>8</td><td>RDMA 端点</td><td>pod 日志 transport 标签</td><td><code>RDMA://&lt;pod&gt;/erdma_0:1/&lt;qpn&gt;</code></td></tr>
+</table>
+<pre><code><span class="c"># admin-cli 调用模板（token 取自 secret/root-token-3fs）</span>
+TOKEN=$(kubectl -n 3fs get secret root-token-3fs -o jsonpath='{.data.token}' | base64 -d)
+kubectl -n 3fs exec admin-cli-3fs -- admin_cli --cfg /etc/3fs/admin_cli.toml \
+    --config.cluster_id=containerized --config.user_info.token=$TOKEN "list-nodes"</code></pre>
+<div class="box ok"><b>UAT 验收记录（2026-11-16）</b>
+20/20 pod Running；2 MGMTD（1 PRIMARY + 1 backup）/ 3 META / 3 STORAGE 全在线；
+96/96 target UPTODATE；三节点挂载正常；1GiB 写入 + 读回 MD5 一致（119~126 MB/s）。</div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section id="s6">
+<h2>6. 运维手册</h2>
+
+<h3>6.1 常用命令</h3>
+<pre><code>kubectl -n 3fs get pods,fdb
+kubectl -n 3fs logs -l app.kubernetes.io/component=mgmtd --tail=50
+kubectl -n fdb logs -l app=fdb-kubernetes-operator-controller-manager --tail=50
+ls -la /mnt/3fs; df -h /mnt/3fs       <span class="c"># 节点侧挂载检查</span>
+eadm stat                             <span class="c"># 节点侧 eRDMA CM 统计（3FS 不走 CM，多为 0，正常）</span></code></pre>
+
+<h3>6.2 读写验证脚本（节点执行）</h3>
+<pre><code>dd if=/dev/urandom of=/mnt/3fs/rdma-test.bin bs=1M count=1024
+md5sum /mnt/3fs/rdma-test.bin
+dd if=/mnt/3fs/rdma-test.bin bs=1M | md5sum    <span class="c"># 与上一行对比</span>
+rm -f /mnt/3fs/rdma-test.bin</code></pre>
+<div class="box info"><b>注意</b>
+数据写在<b>挂载根</b> <code>/mnt/3fs/...</code>；<code>/mnt/3fs/3fs-virt</code> 是虚拟管理目录
+（get-conf / iovs / rm-rf），往里写文件会 EPERM。</div>
+
+<h3>6.3 故障排查决策树</h3>
+<div class="tree">pod CrashLoop
+├─ mgmtd/meta/storage 报 "Failed to start IBManager: IBDeviceNotFound"
+│   └─ RDMA 未就绪：compat_mode=Y？gid_attrs/types 有 RoCE v2？/dev/infiniband 挂载？
+├─ meta 报 "Empty mgmtdServers" / "ConfigRedundantKey: server.mgmtd"
+│   └─ 配置 key 错误：meta 用 [server.mgmtd_client]（storage 才是 [server.mgmtd]）
+├─ 报 "invalid config, connectConfig_.max_sge 16 &gt; device max_sge 1"
+│   └─ 某 client 段漏配 max_sge=1（eRDMA 只支持 1 个 SGE）
+├─ 报 "NoRDMAInterface(7016)"（create-target 等）
+│   └─ 试图用 TCP 跑管理面 —— 3FS 管理面强制 RDMA，恢复 RDMA 后重试
+├─ FailedMount "fdb-meta-3fs-config not found"
+│   └─ FDB 尚未就绪（operator 先建空 CM 后填值），等待自愈；查 fdb operator 日志
+├─ fdb operator 日志 "leases ... forbidden / role not found"
+│   └─ manifests/fdb-operator.yaml 缺 Role（本仓已补），重新 apply
+└─ fuse 报 "transport endpoint is not connected"
+    └─ 节点残留死挂载：fusermount -uz /mnt/3fs 后让 DaemonSet 重建</div>
+
+<p><b>RDMA 快速体检（每节点）</b>：</p>
+<pre><code>cat /sys/module/erdma/parameters/compat_mode                                  <span class="c"># Y</span>
+grep -l "RoCE v2" /sys/class/infiniband/erdma_0/ports/1/gid_attrs/types/*     <span class="c"># 至少 1 条</span>
+cat /sys/class/infiniband/erdma_0/ports/1/state                               <span class="c"># 4: ACTIVE</span>
+ls -l /dev/infiniband/                                                        <span class="c"># uverbs0 存在</span></code></pre>
+
+<h3>6.4 init Job 手动重建（hook 不随 upgrade 重跑）</h3>
+<pre><code>helm template 3fs /opt/opic/3fs/chart -s templates/init-job.yaml -n 3fs &gt; /tmp/init-job.yaml
+kubectl apply -n 3fs -f /tmp/init-job.yaml    <span class="bad"># ⚠️ 必须 -n 3fs：helm template 不注入 namespace</span></code></pre>
+<p>已初始化集群重跑 init Job 安全（幂等校验）；但<b>不要在存储有数据时随意清 FDB</b>。</p>
+
+<h3>6.5 升级与扩容</h3>
+<ul>
+  <li><b>组件升级</b>：改 <code>values.yaml</code> 镜像 tag → <code>helm upgrade</code>（meta/storage 滚动重启，RF2 不丢数据）；</li>
+  <li><b>FDB 升级</b>：改 CR <code>spec.version</code>，operator 滚动（需熟悉 FDB 运维再操作）；</li>
+  <li><b>扩容 storage 节点/磁盘</b>：涉及 chain table 重算（gen_chain_table.py + upload-chain-table），<b>高危操作</b>，投产前需在测试集群演练；</li>
+  <li><b>备份要点</b>：持久状态在 FDB（元数据）与数据盘（chunk）。投产应规划 FDB 备份（operator 支持 FoundationDBBackup）与数据盘备份；root token 泄露等于 root 权限，妥善保管 secret。</li>
+</ul>
+
+<h3>6.6 卸载</h3>
+<pre><code>helm uninstall 3fs -n 3fs &amp;&amp; kubectl delete ns 3fs
+kubectl delete -f manifests/local-path-provisioner.yaml
+kubectl delete -f manifests/fdb-operator.yaml
+kubectl delete -f manifests/fdb-operator/apps.foundationdb.org_*.yaml
+<span class="c"># 节点清理：</span>
+rm -rf /mnt/data{0,1}/engine /mnt/data0/local-path-provisioner</code></pre>
+</section>
+
+<!-- ============ 7 ============ -->
+<section id="s7">
+<h2>7. 踩坑记录（22 条，务必通读）</h2>
+<table>
+  <tr><th style="width:34px">#</th><th>现象</th><th>根因</th><th>解决</th></tr>
+  <tr><td>1</td><td>FDB pod 全 CrashLoop，sidecar 也跑 fdbserver</td><td>operator v2.0.0 默认 <b>unified 镜像模式</b>（需 fdb-kubernetes-monitor 镜像）</td><td>CR 显式 <code>imageType: split</code></td></tr>
+  <tr><td>2</td><td>operator 不调谐，日志刷 leases forbidden</td><td>上游 deployment.yaml 引用未定义的 <code>Role/fdb-kubernetes-operator-manager-role</code></td><td>manifests/fdb-operator.yaml 补 Role（leases）</td></tr>
+  <tr><td>3</td><td>apply 报 <code>.spec.redundancyMode: field not declared in schema</code></td><td>v2 CRD 字段为 snake_case</td><td>用 <code>databaseConfiguration.redundancy_mode</code></td></tr>
+  <tr><td>4</td><td>meta 启动 <code>ConfigRedundantKey: server.mgmtd</code> 或 <code>Empty mgmtdServers</code></td><td>meta 的 key 是 <b>server.mgmtd_client</b>（storage 才是 server.mgmtd）</td><td>chart 已固化正确写法，勿随意改</td></tr>
+  <tr><td>5</td><td>pods 反复 FailedMount fdb-meta-3fs-config not found</td><td>operator 先建空 CM 后填 cluster-file</td><td>等待自愈；确认 FDB RECONCILED</td></tr>
+  <tr><td>6</td><td>init Job 完成但 fuse 找不到 token / Job 进错 ns</td><td>helm template 不注入 namespace；hook 不随 upgrade 重跑</td><td><code>helm template -n 3fs</code> + <code>kubectl apply -n 3fs</code></td></tr>
+  <tr><td>7</td><td>mgmtd/storage FATAL IBDeviceNotFound（query GID 1 失败）</td><td>eRDMA 老驱动 GID 表仅 1 条 IB/RoCE v1；3FS 只认 RoCE v2</td><td>erdma_installer-latest + <b>compat_mode=Y</b></td></tr>
+  <tr><td>8</td><td><code>invalid config, connectConfig_.max_sge 16 &gt; device max_sge 1</code></td><td>eRDMA 设备 max_sge=1，client 默认 16</td><td>所有 RDMA client 段显式 <code>max_sge = 1</code></td></tr>
+  <tr><td>9</td><td>fuse pod <code>transport endpoint is not connected</code></td><td>上次部署死挂载残留（hostPath 复用）</td><td>节点 <code>fusermount -uz /mnt/3fs</code></td></tr>
+  <tr><td>10</td><td>往 /mnt/3fs/3fs-virt 写文件 EPERM</td><td>3fs-virt 是虚拟管理目录</td><td>数据写挂载根</td></tr>
+  <tr><td>11</td><td>create-target 全部 <code>7016 NoRDMAInterface</code></td><td>3FS 管理面强制 RDMA，TCP 不能替代</td><td>修复 RDMA（坑 #7/#8）后重来；也否定了“TCP 降级”路线</td></tr>
+  <tr><td>12</td><td>kubelet 拉自建 CA registry 报 x509 unknown authority</td><td>containerd 按 certs.d <code>host:port</code> 目录匹配信任</td><td>节点放 <code>certs.d/registry.opic-dev.ccoe.vip:18700/hosts.toml</code>（含 ca= 与 ca.crt）</td></tr>
+  <tr><td>13</td><td>ctr pull 报 x509（hosts.toml 已配）</td><td>ctr 默认不读 CRI 的 certs.d</td><td>加 <code>--hosts-dir /etc/containerd/certs.d</code>；真实链路用 crictl 验证；docker 用 <code>/etc/docker/certs.d/&lt;host:port&gt;/ca.crt</code>（目录带端口，无需 insecure）</td></tr>
+  <tr><td>14</td><td>157 上 helm: command not found</td><td>helm 只在 master 节点 <code>/opt/kube/bin/</code></td><td>单文件二进制 scp 到 157 /usr/local/bin（kubeconfig 已在 ~/.kube/config）</td></tr>
+  <tr><td>15</td><td>编译卡在下载 fdb-clients deb</td><td>GitHub release 国内直连超慢</td><td>预下载 + Dockerfile 改 COPY；syntax 前端 docker/dockerfile:1.14 预拉</td></tr>
+  <tr><td>16</td><td>docker.1ms.run 拉 ubuntu 层假死（0B）</td><td>镜像站限流</td><td>换 docker.1panel.live / daocloud 手动 pull + retag</td></tr>
+  <tr><td>17</td><td>openEuler 内解 FDB deb 失败（ar not found / data.tar.xz 打不开）</td><td>基础镜像无 binutils；7.1.61 deb 的 data 段是 <b>data.tar.gz</b></td><td><code>dnf install binutils tar</code>；<code>tar -xf "$(ls data.tar.*)"</code></td></tr>
+  <tr><td>18</td><td>configure 挂 <code>unable to link C++ std::atomic code</code></td><td>上游 <code>-fcoroutines-ts</code> 为 clang≤15 写法，openEuler clang17 已移除；换 <code>-fcoroutines</code> 又触发 -Werror unused-flag</td><td>sed 删除该 flag（clang17 C++20 协程默认启用）</td></tr>
+  <tr><td>19</td><td>folly 缺 <code>-latomic</code>；<code>clang-format-14 not found</code></td><td>openEuler libatomic 无 <code>.so</code> 链接；CLangFormat.cmake 硬编码路径</td><td>builder 内 <code>ln -sf</code> 两条（libatomic.so、clang-format-14→clang-format）</td></tr>
+  <tr><td>20</td><td>rocksdb <code>lru_cache.cc</code> 报 -Werror 告警</td><td>rocksdb 自身 CMakeLists 再挂 -Werror（顶层删无效），clang17 新增告警</td><td>sed 掉 <code>third_party/rocksdb/CMakeLists.txt</code> 的 <code>-Werror</code></td></tr>
+  <tr><td>21</td><td>打包 ldd 断言失败/运行缺库</td><td>运行基座易漏 <b>libibverbs</b>、<b>jemalloc</b>（meta/storage 动态链）、libunwind、libatomic</td><td>oe-pack base dnf 补齐；fdb 库落 /usr/lib（默认搜索路径含它）</td></tr>
+  <tr><td>22</td><td>fuse FATAL <code>Init launcher config failed: invalid address: {}</code></td><td>上游 Address 只认数字 IPv4，DNS 名 FATAL（{} 是 fmt 占位符未填）；Aliyun fork 有 NamedAddress 支持 DNS</td><td>cherry-pick fork <code>b69e951</code>+<code>24711e6</code>（见 §8 第二轮）</td></tr>
+</table>
+</section>
+
+<!-- ============ 10 源码构建 ============ -->
+<section id="s10">
+<h2>8. 源码编译与镜像流水线（供应链自主）</h2>
+<p>2026-11-17 起，3FS 六组件镜像由<b>源码编译</b>并经 Harbor 分发（替代 ACR 中转 <code>:dev</code>）。
+脚本：<code>deploy/opic-k8s/scripts/3fs-builder.Dockerfile</code>、<code>build-3fs-images.sh</code>、<code>upgrade-3fs-images.sh</code>。</p>
+<div class="flow">
+  <div><b>① 源码</b>fork ab363af<br>16 子模块 ~1.1G</div>
+  <div><b>② builder 镜像</b>clang-14 + rust 1.86<br>fdb-clients 7.1.61</div>
+  <div><b>③ 容器内编译</b>superbuild<br>4 核实测 45min</div>
+  <div><b>④ bake+push</b>6 镜像 155~520MB<br>Harbor opic/</div>
+  <div><b>⑤ 升级验收</b>预拉取→helm→<br>ReleaseVersion 核对</div>
+</div>
+<table>
+  <tr><th>步骤</th><th>内容</th><th>关键点</th></tr>
+  <tr><td>① 源码</td><td>clone fork <code>AliyunContainerService/alibabacloud-3FS</code>（deepseek-ai/3fs 容器化 fork）master <code>ab363af</code></td><td>GitHub 直连可用；arrow 子模块大</td></tr>
+  <tr><td>② builder 镜像</td><td>ubuntu22.04 + clang-14/lld + ninja/meson + boost + rust <b>1.86.0</b>(rsproxy) + fdb-clients <b>7.1.61</b> + libfuse 3.16.2</td><td>与 fork CI 一致；GitHub release 资产预下载改 COPY（坑 15）</td></tr>
+  <tr><td>③ 编译</td><td>容器内 <code>patches/apply.sh</code> + <code>super/build.sh</code>（依赖链 zstd→…→folly→rocksdb→arrow→libfuse，再只打 5 个主二进制）</td><td>RelWithDebInfo，<code>-msse4.2 -mavx2</code>（CPU 需支持 AVX2）；产物 <code>super/build/3fs-prefix/src/3fs-build/bin/</code></td></tr>
+  <tr><td>④ 打包</td><td><code>TAG=src-&lt;sha&gt; PREFIX=registry.opic-dev.ccoe.vip:18700/opic/3fs docker buildx bake … prod</code> → push Harbor <code>opic</code>(public)</td><td>runtime Dockerfile 做 fdb-deb 本地 COPY 适配；推送信任用 cfssl 平台 CA</td></tr>
+  <tr><td>⑤ 升级</td><td><code>upgrade-3fs-images.sh &lt;tag&gt;</code>：manifest 核对 → crictl 预拉 → sed values → helm upgrade → 验收</td><td>回滚基线 <code>values.yaml.orig</code>（旧 :dev）</td></tr>
+</table>
+<div class="box ok"><b>源码版验收判据（2026-11-17 实测）</b>
+list-nodes ReleaseVersion 尾缀=构建 commit：<code>250228-dev-1-999999-ab363af4</code>（旧 ACR 版为 f5fd8c05）；
+全部 pod image=<code>registry.opic-dev.ccoe.vip:18700/opic/3fs-*:src-ab363af</code>；
+升级后 96/96 target SERVING/UPTODATE；1GiB 写读 MD5 一致。helm REVISION 3。<br>
+<b>当前运行</b>：第二轮 openEuler+上游源码镜像 <code>oe-487d710</code>（helm REVISION 5），见 §8.4。
+</div>
+<pre><code><span class="c"># 复现（157）</span>
+cd /opt/3fs-build
+bash build-3fs-images.sh all            <span class="c"># 编译→bake→push（4 核 45min+）</span>
+bash /opt/opic/3fs/upgrade-3fs-images.sh src-&lt;git短sha&gt;
+<span class="bad"># 回滚</span>
+cp /opt/opic/3fs/chart/values.yaml.orig /opt/opic/3fs/chart/values.yaml
+helm upgrade 3fs /opt/opic/3fs/chart -n 3fs</code></pre>
+<h3>8.4 第二轮：上游 deepseek-ai/3FS main + openEuler 24.03-LTS-SP1（2026-11-17）</h3>
+<p>fork 落后上游较多，第二轮直接编译上游 main（<code>1aabc71</code>，2026-11-08），编译与运行基座换
+<b>openEuler 24.03-LTS-SP1</b>。资产：<code>deploy/opic-k8s/scripts/3fs-builder-oe.Dockerfile</code>、
+<code>deploy/opic-k8s/scripts/oe-pack/</code>（Dockerfile + docker-bake-oe.hcl + config/mgmtd/fuse/init.sh/strip.sh/pip.conf）、
+<code>deploy/opic-k8s/scripts/build-3fs-oe-images.sh</code>（compile|package|push）。上游原生 CI 方式编译
+（无 superbuild；<code>-DSHUFFLE_METHOD=g++11</code> 必填；cargo 走 cmake AddCrate），4C/15G 全量 ~1.5h。</p>
+<ul>
+  <li><b>必须移植 fork 补丁</b>：cherry-pick <code>b69e951</code>（mgmtd address name resolve）+
+      <code>24711e6</code>（mgmtd_client updating server IP）→ NamedAddress DNS 解析（坑 22），对上游零冲突；</li>
+  <li><b>clang17 适配</b>：去 <code>-fcoroutines-ts</code>、rocksdb 去 <code>-Werror</code>、libatomic/clang-format 软链（坑 18/19/20）；</li>
+  <li><b>openEuler 包名</b>：zstd-devel、pkgconf、lz4、libibverbs、jemalloc、clang-tools-extra；FDB deb 解包（坑 17）；</li>
+  <li><b>就地升级兼容</b>：fork 250228 的 FDB 元数据与 target 数据可被上游 2026-11 版直接接管，96 target 无损恢复 UPTODATE；</li>
+  <li><b>验收</b>：helm REVISION 5，tag <code>oe-487d710</code>，ReleaseVersion=<code>250228-dev-1-999999-487d710d</code>；
+      1GiB 读写 MD5 一致；eRDMA 计数实证（512MiB 写 → master-01 hw_rx_bytes_cnt +362MB）。</li>
+</ul>
+<pre><code><span class="c"># 157 上执行（源码 /opt/3fs-build/3fs-upstream 已 cherry-pick fork 补丁）</span>
+bash /opt/3fs-build/oe/build-3fs-oe-images.sh compile
+TAG=oe-&lt;sha&gt; bash /opt/3fs-build/oe/build-3fs-oe-images.sh package
+bash /opt/3fs-build/oe/build-3fs-oe-images.sh push
+sed -i 's/^imageTag:.*/imageTag: oe-&lt;sha&gt;/' /opt/opic/3fs/chart/values.yaml
+helm upgrade 3fs /opt/opic/3fs/chart -n 3fs --timeout 20m</code></pre>
+</section>
+
+<!-- ============ 8 ============ -->
+<section id="s8">
+<h2>9. 投产检查表（Production Readiness）</h2>
+<ul class="chk">
+  <li>☐ 节点数 ≥3，数据盘独立 RAID/直通规划完成，监控磁盘健康（SMART）</li>
+  <li>☐ eRDMA 驱动 + compat_mode 在<b>全部节点</b>就绪，并留存基线（驱动版本 / modinfo 输出）</li>
+  <li>☐ 镜像全部入投产 registry，节点拉取无外网依赖</li>
+  <li>☐ FDB：<code>redundancy_mode</code> 与容灾目标匹配；规划 FoundationDBBackup</li>
+  <li>☐ root token 权限收敛：secret 访问 RBAC 最小化，禁止入库</li>
+  <li>☐ 关键材料入库：chart（带版本 tag）、manifests、本指南</li>
+  <li>☐ 监控：至少接日志采集覆盖 3fs namespace；需指标看板时补装 ClickHouse 栈（可选件）</li>
+  <li>☐ 容量与水位告警：数据盘 &gt;80% 告警（磁盘满时 storage target 拒绝写入）</li>
+  <li>☐ 故障演练：单节点重启 / 单节点宕机（RF2 验证）/ FDB 单 pod 故障</li>
+  <li>☐ 性能基线：记录读写基线（本 UAT 软 RDMA ~120 MB/s 单流；硬件 RDMA 环境需重测）</li>
+</ul>
+</section>
+
+<!-- ============ 9 ============ -->
+<section id="s9">
+<h2>10. 附录</h2>
+
+<h3>10.1 交付文件清单（deploy/opic-k8s/，157 /opt/opic/3fs/ 同步）</h3>
+<div class="tree">chart/
+├── Chart.yaml               # 0.1.0-ha.1
+├── values.yaml              # 集群ID / 镜像 / 副本 / 数据放置参数
+└── templates/
+    ├── _helpers.tpl          # 反亲和 / 设备挂载公共片段
+    ├── fdb.yaml              # FoundationDBCluster CR（split / double / local-path）
+    ├── mgmtd.yaml            # STS ×2 + headless svc
+    ├── meta.yaml             # STS ×3 + headless svc
+    ├── storage.yaml          # STS ×3，hostPath 数据盘
+    ├── fuse.yaml             # DaemonSet
+    ├── admin-cli.yaml        # 交互 Pod
+    ├── init-job.yaml         # 初始化 Job（post-install hook）
+    └── pdb.yaml              # 3 个 PDB
+manifests/
+├── local-path-provisioner.yaml
+├── fdb-operator.yaml        # RBAC / Deployment（含补漏的 Role）
+└── fdb-operator/apps.foundationdb.org_*.yaml   # 3 个 CRD
+scripts/install-erdma-driver.sh
+scripts/3fs-builder.Dockerfile    # 源码编译容器（clang-14 + rust1.86 + fdb7.1.61）
+scripts/build-3fs-images.sh       # 编译→bake→push 流水线
+scripts/upgrade-3fs-images.sh     # 镜像切换 + helm 升级 + 验收
+docs/                        # 本文档 md / html</div>
+
+<h3>10.2 关键参数表</h3>
+<table>
+  <tr><th>参数</th><th>值</th><th>说明</th></tr>
+  <tr><td>clusterID</td><td>containerized</td><td>3FS 逻辑集群 ID</td></tr>
+  <tr><td>replicationFactor</td><td>2</td><td>数据副本数</td></tr>
+  <tr><td>storageNodes / disksPerNode</td><td>3 / 2</td><td>必须与实际部署一致（init 生成链表依赖）</td></tr>
+  <tr><td>minTargetsPerDisk / stripeSize</td><td>16 / 16</td><td>target 密度与条带</td></tr>
+  <tr><td>mgmtd 端口</td><td>8000(serde,RDMA) / 9000(core,TCP)</td><td>—</td></tr>
+  <tr><td>meta 端口</td><td>8001 / 9001</td><td>—</td></tr>
+  <tr><td>storage 端口</td><td>8000 / 9000</td><td>—</td></tr>
+  <tr><td>FDB version / operator</td><td>7.1.61 / v2.0.0</td><td>imageType: split</td></tr>
+  <tr><td>FDB 冗余 / 故障域</td><td>double / kubernetes.io/hostname</td><td>3 coordinator 分布 3 节点</td></tr>
+  <tr><td>PVC</td><td>16Gi × 8，SC=local-path</td><td>数据在 /mnt/data0/local-path-provisioner</td></tr>
+  <tr><td>namespace</td><td>3fs / fdb / local-path-storage</td><td>—</td></tr>
+</table>
+
+<h3>10.3 环境信息</h3>
+<table>
+  <tr><th>项</th><th>值</th></tr>
+  <tr><td>集群</td><td>opic-uat-k8s，master-01/02/03 = 10.0.0.59 / .60 / .61</td></tr>
+  <tr><td>K8s / CNI</td><td>v1.36.3 / Cilium 1.17.4（kubeasz 部署）</td></tr>
+  <tr><td>中转机</td><td>10.26.8.157（本地 registry 127.0.0.1:5000，节点别名 easzlab.io.local:5000）</td></tr>
+  <tr><td>镜像原源</td><td>源码编译（fork AliyunContainerService/alibabacloud-3FS@ab363af）→ Harbor registry.opic-dev.ccoe.vip:18700/opic/；历史：ACR 公网 huweiwen-test、docker.io 经 docker.1panel.live</td></tr>
+  <tr><td>Harbor</td><td>v2.15.2 @ 157/158/159（nginx :18700→8443，OPIC Platform CA 自签，cfssl CA=/opt/cfssl-platform/ca/ca.pem），opic 项目 public</td></tr>
+  <tr><td>UAT 验收日期</td><td>2026-11-16（部署）；2026-11-17（切换源码构建镜像，helm rev 3）</td></tr>
+</table>
+</section>
+
+<footer>3FS 容器化部署指南 v1.0 · 2026-11-16 · 供新人培训与投产实施使用 · 配套交付物见 deploy/opic-k8s/</footer>
+</div>
+</body>
+</html>

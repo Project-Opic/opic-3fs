@@ -1,0 +1,143 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: meta-main-{{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: meta
+data:
+  meta_main.toml: |
+    [[common.log.categories]]
+    handlers = [ 'normal', 'err' ]
+
+    [[common.log.handlers]]
+    async = true
+    name = 'normal'
+    start_level = 'NONE'
+    writer_type = 'STREAM'
+
+    [[common.log.handlers]]
+    async = false
+    name = 'err'
+    start_level = 'ERR'
+    writer_type = 'STREAM'
+
+    [common.monitor]
+    collect_period = '60s'
+    num_collectors = 1
+
+    [[common.monitor.reporters]]
+    type = 'log'
+
+    [server.background_client.io_worker.ibsocket]
+    max_sge = 1
+
+    # eRDMA 设备 max_sge=1，所有 RDMA client 必须显式收敛到 1（默认 16 会建连失败）
+    [server.storage_client.net_client.io_worker.ibsocket]
+    max_sge = 1
+    [server.storage_client.net_client_for_updates.io_worker.ibsocket]
+    max_sge = 1
+
+    [[server.base.groups]]
+    services = [ 'MetaSerde' ]
+    [server.base.groups.io_worker.ibsocket]
+    max_sge = 1
+
+    [[server.base.groups]]
+    services = [ 'Core' ]
+    [server.base.groups.io_worker.ibsocket]
+    max_sge = 1
+
+    # meta 的 mgmtd 客户端配置 key 是 server.mgmtd_client（storage 才是 server.mgmtd）
+    [server.mgmtd_client]
+    mgmtd_server_addresses = ["RDMA://mgmtd-{{ .Release.Name }}:8000"]
+---
+# META 无状态 HA：元数据落在 FDB，3 副本每节点 1 个，任一节点故障不影响服务
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: meta-{{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: meta
+spec:
+  podManagementPolicy: Parallel
+  serviceName: meta-{{ .Release.Name }}
+  ordinals:
+    start: 100
+  replicas: {{ .Values.metaReplicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: meta
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: meta
+    spec:
+      {{- include "3fs.podAntiAffinity" (dict "root" $ "component" "meta") | nindent 6 }}
+      containers:
+      - name: meta
+        image: {{ .Values.image3fsPrefix }}/3fs-meta:{{ .Values.imageTag }}
+        imagePullPolicy: {{ .Values.imagePullPolicy }}
+        args:
+        - --cfg=/etc/meta/meta_main.toml
+        - --app_config.node_id=$(POD_INDEX)
+        - --launcher_config.allow_dev_version=true # FIXME
+        - --launcher_config.cluster_id={{.Values.clusterID}}
+        # meta 的 mgmtd 地址：launcher 注入（bootstrap 用），app config 里的 server.mgmtd_client 同步生效
+        - --launcher_config.mgmtd_client.mgmtd_server_addresses=["RDMA://mgmtd-{{ .Release.Name }}:8000"]
+        - --launcher_config.client.io_worker.ibsocket.max_sge=1
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "2Gi"
+            cpu: "2"
+        volumeMounts:
+        - name: fdb-cluster-file
+          mountPath: /etc/foundationdb
+        - name: config
+          mountPath: /etc/meta
+        {{- include "3fs.rdmaMount" . | nindent 8 }}
+        securityContext:
+          privileged: true
+        env:
+        - name: POD_INDEX
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+        ports:
+        - containerPort: 8001
+          name: meta-serde
+        - containerPort: 9001
+          name: core
+      volumes:
+      - name: fdb-cluster-file
+        configMap:
+          name: fdb-meta-{{ .Release.Name }}-config
+          items:
+          - key: cluster-file
+            path: fdb.cluster
+      - name: config
+        configMap:
+          name: meta-main-{{ .Release.Name }}
+      {{- include "3fs.rdmaVolume" . | nindent 6 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: meta-{{ .Release.Name }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: meta
+  clusterIP: None

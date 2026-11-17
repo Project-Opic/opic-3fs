@@ -1,0 +1,40 @@
+# OPIC 3FS 文档索引
+
+本目录是 OPIC 智算底座 3FS 专有发行版的文档入口，配套可执行资产在
+[`deploy/opic-k8s/`](../../deploy/opic-k8s/)。源码与构建基线见
+[`OPIC-BUILD.md`](../../OPIC-BUILD.md)。
+
+## 文档
+
+| 文档 | 用途 |
+|---|---|
+| [`3fs-lifecycle-handbook.md`](3fs-lifecycle-handbook.md) / [`.html`](3fs-lifecycle-handbook.html) | **全生命周期手册**（培训 + 投产）：软硬件环境、技术方案、编译、镜像、部署、验收、运维、踩坑、投产检查表 |
+| [`3fs-deployment-guide.md`](3fs-deployment-guide.md) / [`.html`](3fs-deployment-guide.html) | 容器化部署指南：节点前置、FDB、chart 改造点、验收、源码流水线 |
+| [`decisions.md`](decisions.md) | 架构决策记录：为何不融合 fork 的 `super/` 构建、为何不引入 Aliyun 3FS operator CRD |
+
+`.md` 是事实源，`.html` 是同内容的单文件离线版（固定侧栏目录 + scrollspy + 打印样式），
+适合培训投屏与内网分发。
+
+## 可执行资产（`deploy/opic-k8s/`）
+
+| 路径 | 内容 |
+|---|---|
+| [`README.md`](../../deploy/opic-k8s/README.md) | 部署速查：拓扑、RDMA 前置、存储、部署顺序、镜像、踩坑、当前状态 |
+| [`chart/`](../../deploy/opic-k8s/chart) | HA Helm chart（`values.yaml` + 9 个模板：fdb/mgmtd/meta/storage/fuse/admin-cli/init-job/pdb） |
+| [`manifests/`](../../deploy/opic-k8s/manifests) | local-path-provisioner、FDB operator（含补漏 Role）、3 个 FDB CRD |
+| [`scripts/`](../../deploy/opic-k8s/scripts) | openEuler 编译镜像 `3fs-builder-oe.Dockerfile`、`oe-pack/` 运行镜像与 bake、`build-3fs-oe-images.sh` 三段流水线、`upgrade-3fs-images.sh`、`install-erdma-driver.sh` |
+
+## 版本对应
+
+| 项 | 值 |
+|---|---|
+| 源码树 | `487d710`（tag [`oe-487d710`](../../OPIC-BUILD.md)） |
+| 镜像 | `registry.opic-dev.ccoe.vip:18700/opic/3fs-{mgmtd,meta,storage,fuse,admin-cli,init}:oe-487d710` |
+| chart | `0.1.0-ha.1`（集群 `opic-uat-k8s`，helm revision 5） |
+| `list-nodes` ReleaseVersion | `250228-dev-1-999999-487d710d` |
+
+## 目标环境
+
+`opic-uat-k8s`：3 节点（10.0.0.59/.60/.61），K8s v1.36.3 + Cilium 1.17.4（kubeasz 部署），
+eRDMA 网卡 + 每节点 2 块 NVMe。数据面与存储管理面**强制 RDMA**，TCP 不可替代
+（`7016 StorageClient::NoRDMAInterface`）。

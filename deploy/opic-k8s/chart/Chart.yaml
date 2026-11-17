@@ -1,0 +1,20 @@
+name: 3FS
+apiVersion: v2
+version: 0.1.0-ha.1
+appVersion: 0.1.5
+type: application
+description: >-
+  3FS (DeepSeek File System) HA deployment, based on the chart shipped with
+  AliyunContainerService/alibabacloud-3FS, adapted for a generic on-prem
+  Kubernetes cluster (kubeasz + containerd + Cilium, no ACK dependencies).
+  RDMA is REQUIRED: nodes must run the official eRDMA driver
+  (erdma_installer-latest, RoCE v2 GID exposed) — the same setup the ACK
+  ack-erdma-controller produces.
+  Changes vs upstream:
+    - images pulled from the local registry (easzlab.io.local:5000)
+    - ACK-only resources removed (aliyun/erdma, diskplugin.csi.alibabacloud.com SCs)
+    - storage targets use node NVMe disks mounted at /mnt/data0|1 via hostPath
+    - HA: mgmtd 2 replicas (main/backup), meta 3 replicas, storage 3 replicas
+      (RF=2), required pod anti-affinity + PDBs, FUSE as DaemonSet
+    - FDB: double redundancy, per-node fault domain, soft anti-affinity,
+      images from local registry, PVC via local-path StorageClass

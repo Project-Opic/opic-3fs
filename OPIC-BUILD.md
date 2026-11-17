@@ -81,9 +81,9 @@ Rust crate（`chunk_engine` / `trash_cleaner`）由 cmake `AddCrate` 自动触�
 
 ## 6. 部署与文档
 
-容器化部署资产（Helm chart、openEuler 编译/打包脚本、全生命周期手册）在
-Project-Opic 仓库 `opic-k8s/3fs/`：
+容器化部署资产与全部文档都在本仓库内，不再依赖外部仓库：
 
-- `docs/3fs-lifecycle-handbook.md` / `.html` —— 环境、方案、编译、镜像、部署、验收、运维、22 条踩坑
-- `docs/3fs-deployment-guide.md` / `.html` —— 部署指南
-- `chart/`、`manifests/`、`scripts/`
+- [`docs/opic-k8s/README.md`](docs/opic-k8s/README.md) —— 文档索引（版本对应、资产清单）
+- [`docs/opic-k8s/3fs-lifecycle-handbook.md`](docs/opic-k8s/3fs-lifecycle-handbook.md) / `.html` —— 环境、方案、编译、镜像、部署、验收、运维、22 条踩坑
+- [`docs/opic-k8s/3fs-deployment-guide.md`](docs/opic-k8s/3fs-deployment-guide.md) / `.html` —— 部署指南
+- [`deploy/opic-k8s/`](deploy/opic-k8s) —— Helm chart、manifests（FDB operator / local-path）、openEuler 编译与打包脚本

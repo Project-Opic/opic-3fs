@@ -1,0 +1,31 @@
+# 3FS 集群 ID（3FS 逻辑集群标识，与 FDB 无关）
+clusterID: containerized
+
+# 镜像仓库：本地 registry（节点 /etc/hosts 已把 easzlab.io.local 指向 10.0.0.57）
+image3fsPrefix: registry.opic-dev.ccoe.vip:18700/opic
+imageTag: src-ab363af
+
+# 镜像已在三个节点预热，不再走 Always 拉取
+imagePullPolicy: IfNotPresent
+
+# RDMA 前置条件（硬性）：
+#   1. 每个节点已安装官方 eRDMA 驱动（erdma_installer-latest，DKMS 构建），
+#      且 /sys/class/infiniband/erdma_0/ports/1/gid_attrs/types/* 存在 "RoCE v2" 类型 GID；
+#   2. privileged pod 挂载宿主机 /dev/infiniband（chart 内已内置 hostPath）；
+#   3. 3FS 各组件地址使用 RDMA://，CreateTarget 等管理 RPC 强制 RDMA（TCP 无法替代）。
+
+dataPlacement:
+  # 存储副本数：3 节点取 2，允许单节点故障
+  replicationFactor: 2
+  # 必须与 storage StatefulSet 副本数一致
+  storageNodes: 3
+  # 每节点数据盘数：nvme2n1 -> /mnt/data0, nvme3n1 -> /mnt/data1
+  disksPerNode: 2
+  minTargetsPerDisk: 16
+  stripeSize: 16
+
+# ---- HA 副本数 ----
+# mgmtd 为 main/backup 双实例（node_id = pod 序号 1/2，经 FDB 选主）
+mgmtdReplicas: 2
+# meta 无状态（元数据在 FDB），3 副本每节点 1 个
+metaReplicas: 3

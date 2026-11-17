@@ -1,5 +1,13 @@
 #  Fire-Flyer File System
 
+> **OPIC 智算底座专有发行版（opic-3fs）**：本仓库是 OPIC 环境使用的 3FS 源码基线——上游
+> `deepseek-ai/3FS` `1aabc71` + K8s DNS 补丁（树 `487d710`）+ openEuler 24.03-LTS-SP1 / clang 17
+> 构建适配，镜像 tag `oe-487d710`。
+>
+> - 来源、编译基线、与上游差异：[`OPIC-BUILD.md`](OPIC-BUILD.md)
+> - 部署资产（HA Helm chart、FDB operator manifests、编译/打包流水线）：[`deploy/opic-k8s/`](deploy/opic-k8s/)
+> - 培训与投产文档：[`docs/opic-k8s/README.md`](docs/opic-k8s/README.md)
+
 [![Build](https://github.com/deepseek-ai/3fs/actions/workflows/build.yml/badge.svg)](https://github.com/deepseek-ai/3fs/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/LICENSE-MIT-blue.svg)](LICENSE)
 

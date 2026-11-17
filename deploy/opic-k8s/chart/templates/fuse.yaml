@@ -1,0 +1,116 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fuse-main-{{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: fuse
+data:
+  fuse_main.toml: |
+    [[common.log.categories]]
+    handlers = [ 'normal', 'err' ]
+
+    [[common.log.handlers]]
+    async = true
+    name = 'normal'
+    start_level = 'NONE'
+    writer_type = 'STREAM'
+
+    [[common.log.handlers]]
+    async = false
+    name = 'err'
+    start_level = 'ERR'
+    writer_type = 'STREAM'
+
+    [common.monitor]
+    collect_period = '60s'
+    num_collectors = 1
+
+    [[common.monitor.reporters]]
+    type = 'log'
+
+    [client.io_worker.ibsocket]
+    max_sge = 1
+
+    [storage.net_client.io_worker.ibsocket]
+    max_sge = 1
+
+    [storage.net_client_for_updates.io_worker.ibsocket]
+    max_sge = 1
+
+    [mgmtd]
+    mgmtd_server_addresses = ["RDMA://mgmtd-{{ .Release.Name }}:8000"]
+---
+# FUSE 客户端 HA：原版是单个裸 Pod（节点宕机后不会重建），改为 DaemonSet，
+# 每个节点各有一个 /mnt/3fs 挂载（同一 3FS 集群的多挂载点），节点故障自愈。
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fuse-{{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: fuse
+spec:
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: fuse
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: fuse
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+      - name: fuse
+        image: {{ .Values.image3fsPrefix }}/3fs-fuse:{{ .Values.imageTag }}
+        imagePullPolicy: {{ .Values.imagePullPolicy }}
+        lifecycle:
+          preStop:
+            exec:
+              command: [umount, /mnt/3fs]
+        args:
+        - --cfg=/etc/fuse/fuse_main.toml
+        - --launcher_config.mgmtd_client.mgmtd_server_addresses=["RDMA://mgmtd-{{ .Release.Name }}:8000"]
+        - --launcher_config.cluster_id={{.Values.clusterID}}
+        - --launcher_config.client.io_worker.ibsocket.max_sge=1
+        resources:
+          requests:
+            memory: 2Gi
+            cpu: "300m"
+          limits:
+            memory: 4Gi
+            cpu: "2"
+        volumeMounts:
+        - name: config
+          mountPath: /etc/fuse
+        - name: token
+          mountPath: /etc/token
+        - name: mnt
+          mountPath: /mnt/3fs
+          mountPropagation: Bidirectional
+        {{- include "3fs.rdmaMount" $ | nindent 8 }}
+        securityContext:
+          privileged: true
+      volumes:
+      - name: config
+        configMap:
+          name: fuse-main-{{ .Release.Name }}
+      - name: token
+        secret:
+          secretName: root-token-{{ .Release.Name }}
+      - name: mnt
+        hostPath:
+          path: /mnt/3fs
+          type: DirectoryOrCreate
+      {{- include "3fs.rdmaVolume" $ | nindent 6 }}

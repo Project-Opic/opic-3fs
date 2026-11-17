@@ -1,0 +1,99 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fdb-{{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: fdb
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fdb-{{ .Release.Name }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, watch, update, patch, list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fdb-{{ .Release.Name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fdb-{{ .Release.Name }}
+subjects:
+  - kind: ServiceAccount
+    name: fdb-{{ .Release.Name }}
+---
+# FDB 集群（3FS 元数据底座），由 fdb-kubernetes-operator 接管：
+#   - double 冗余（RF=2），faultDomain=节点，要求 coordinator/日志进程分散在 >=3 个节点
+#   - processCounts: storage/log 各 3（operator 自动），stateless=-1 自动补齐代理类
+#   - pod 软反亲和打散；PVC 16Gi 由 local-path 动态供给（数据落在节点 /mnt/data0）
+apiVersion: apps.foundationdb.org/v1beta2
+kind: FoundationDBCluster
+metadata:
+  name: fdb-meta-{{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: fdb
+spec:
+  version: 7.1.61
+  # operator v2.0.0 默认 unified 模式（需要 fdb-kubernetes-monitor 镜像）；
+  # 我们使用传统 split 模式镜像组合：foundationdb:7.1.61 + sidecar:7.1.61-1
+  imageType: split
+  databaseConfiguration:
+    redundancy_mode: double
+  faultDomain:
+    key: kubernetes.io/hostname
+    valueFrom: spec.nodeName
+  processCounts:
+    cluster_controller: 1
+    stateless: -1
+  mainContainer:
+    imageConfigs:
+      - baseImage: easzlab.io.local:5000/foundationdb/foundationdb
+        tag: "7.1.61"
+  sidecarContainer:
+    imageConfigs:
+      - baseImage: easzlab.io.local:5000/foundationdb/foundationdb-kubernetes-sidecar
+        tag: 7.1.61-1
+  processes:
+    general:
+      podTemplate:
+        spec:
+          securityContext:
+            fsGroup: 4059
+            fsGroupChangePolicy: OnRootMismatch
+          serviceAccountName: fdb-{{ .Release.Name }}
+          {{- include "3fs.fdbSoftAntiAffinity" (dict "root" $) | nindent 10 }}
+          containers:
+          - name: foundationdb
+            resources:
+              requests:
+                cpu: 50m
+                memory: 1Gi
+              limits:
+                cpu: "2"
+                memory: 2Gi
+          - name: foundationdb-kubernetes-sidecar
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 500m
+                memory: 256Mi
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          resources:
+            requests:
+              storage: 16Gi
