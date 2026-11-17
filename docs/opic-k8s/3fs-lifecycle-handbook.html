@@ -1063,7 +1063,7 @@ kubectl -n 3fs exec admin-cli-3fs -- $AC list-chains
 kubectl -n 3fs exec admin-cli-3fs -- $AC list-storage-clients
 kubectl -n 3fs exec admin-cli-3fs -- $AC query-space-info
 
-<span class="c"><span class="c"># ---- 配置飘移比对（升级前）----</span>
+<span class="c"># ---- 配置飘移比对（升级前）----</span>
 <span class="c"># chart 渲染出的 toml key 与目标上游 configs/*.toml 对比，SUSPECT 必须人工确认</span>
 python3 /opt/opic/3fs/scripts/check-config-drift.py \
   --upstream /opt/3fs-build/3fs-upstream        <span class="c"># 可加 --json 输出机器可读结果</span>

@@ -289,6 +289,11 @@ kubectl apply -n 3fs -f /tmp/init-job.yaml      # ⚠️ 必须 -n 3fs：helm te
 ### 6.5 升级与扩容
 
 - **组件升级**：改 `values.yaml` 镜像 tag → `helm upgrade`（meta/storage 滚动重启，RF2 保证不丢数据）。
+- **可选：operator 分批滚动**：部署 `Project-Opic/opic-3fs-operator` 后，用 `ThreeFSUpgrade` 指定目标 tag，
+  由它按 `mgmtd → meta → storage → fuse` 顺序、以 StatefulSet `partition` 逐批下滚，并把进度写进 `status`。
+  它只改镜像与 partition，不改 values/chart，因此 **chart 或配置变更仍走 `helm upgrade`**。
+  v0.1.1 已在 157 验证：`ThreeFSCluster` 报 `Ready`（96 targets / 48 chains），`ThreeFSUpgrade` 空滚
+  （目标 tag = 当前 `oe-487d710`）返回 `Succeeded` 且未改动任何 Pod。
 - **FDB 升级**：改 CR `spec.version`，由 operator 滚动（需熟悉 FDB 运维再操作）。
 - **扩容 storage 节点/磁盘**：涉及 chain table 重算（`gen_chain_table.py` + `upload-chain-table`），属于高危操作，投产前需在测试集群演练，本指南不展开。
 - **备份要点**：真正的持久状态在 FDB（文件系统元数据）与数据盘（chunk）。投产应规划 FDB 备份（operator 支持 FoundationDBBackup）与数据盘的存储侧备份策略；root token 泄露等于 root 权限，妥善保管 secret。

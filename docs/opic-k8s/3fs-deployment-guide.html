@@ -359,6 +359,7 @@ kubectl apply -n 3fs -f /tmp/init-job.yaml    <span class="bad"># ⚠️ 必须 
 <h3>6.5 升级与扩容</h3>
 <ul>
   <li><b>组件升级</b>：改 <code>values.yaml</code> 镜像 tag → <code>helm upgrade</code>（meta/storage 滚动重启，RF2 不丢数据）；</li>
+  <li><b>可选：operator 分批滚动</b>：部署 <code>Project-Opic/opic-3fs-operator</code> 后，用 <code>ThreeFSUpgrade</code> 指定目标 tag，由它按 <code>mgmtd → meta → storage → fuse</code> 顺序、以 StatefulSet <code>partition</code> 逐批下滚，进度写入 <code>status</code>。它只改镜像与 partition，不改 values/chart，<b>chart 或配置变更仍走 <code>helm upgrade</code></b>。v0.1.1 已在 157 验证：<code>ThreeFSCluster</code> 报 <code>Ready</code>（96 targets / 48 chains），<code>ThreeFSUpgrade</code> 空滚（目标 tag = 当前 <code>oe-487d710</code>）返回 <code>Succeeded</code> 且未改动任何 Pod；</li>
   <li><b>FDB 升级</b>：改 CR <code>spec.version</code>，operator 滚动（需熟悉 FDB 运维再操作）；</li>
   <li><b>扩容 storage 节点/磁盘</b>：涉及 chain table 重算（gen_chain_table.py + upload-chain-table），<b>高危操作</b>，投产前需在测试集群演练；</li>
   <li><b>备份要点</b>：持久状态在 FDB（元数据）与数据盘（chunk）。投产应规划 FDB 备份（operator 支持 FoundationDBBackup）与数据盘备份；root token 泄露等于 root 权限，妥善保管 secret。</li>

@@ -90,3 +90,13 @@ CRD 作为独立 API 组，镜像与配置基线仍由本仓库提供，不放�
 4. 镜像 tag / ReleaseVersion 的对应关系仍由本仓库的 `OPIC-BUILD.md` 与 tag 定义，operator 只读。
 5. 部署前提（eRDMA、hostPath 数据盘、FDB）仍写在本仓库手册；operator 不重复实现前置检查之外的自动化。
 
+**验证记录**
+
+- 2026-11-17（157，operator `v0.1.1`，ns `opic-system`）：`ThreeFSCluster/3fs` 报 `Ready`，
+  `VERSION=250228-dev-1-999999-487d710d`、`TARGETS=96`、`CHAINS=48`，`ProbeSucceeded` /
+  `NodesHealthy` / `TargetsHealthy` 三项 Condition 全 True。
+- 空滚冒烟：`ThreeFSUpgrade` 目标 tag 设为当前 `oe-487d710`，返回 `Succeeded`，
+  20 个 Pod 的 UID 与 4 个工作负载的 generation / partition 均未变化——只验证状态机，未触发变更。
+- 镜像 `opic/3fs-operator:v0.1.1`（scratch 基础镜像，静态二进制，UID 65532）；157 到不了 `gcr.io`，
+  构建方式见 operator 仓库 `docs/build.md`。
+
