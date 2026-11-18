@@ -1,0 +1,116 @@
+# ---- 本轮：集群整体监控（API server / etcd / kubelet / 节点 / 命名空间）----
+# 裁剪自 kube-prometheus-stack 66.0.0 默认值；3FS 应用监控、Loki 下一轮做
+
+# ---- 镜像统一挂到 157 可拉的源 ----
+global:
+  imageRegistry: ""
+
+# ---- 关闭本轮不需要的组件 ----
+windowsMonitoring:
+  enabled: false
+prometheus-windows-exporter:
+  enabled: false
+prometheusOperator:
+  enabled: true
+  admissionWebhooks:
+    enabled: true           # operator 挂载 tls-secret 卷，需 certgen 生成该 secret（default behavior）
+    patch:
+      enabled: true
+    certManager:
+      enabled: false
+  tlsProxy:
+    enabled: false
+alertmanager:
+  enabled: true
+  strategy: rollingUpdate
+  config:
+    global:
+      resolve_timeout: 5m
+    receivers:
+    - name: default
+    route:
+      group_by: [namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: default
+grafana:
+  enabled: true
+  persistence:
+    enabled: false          # 本轮不持久化，简单查看
+  adminPassword: "opic-monitoring"
+  sidecar:
+    datasources:
+      enabled: true
+      label: grafana_datasource
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+  ## 关键 dashboard：让用户开箱即有集群视图
+  dashboardsConfigMaps: {}
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    resources:
+      requests:
+        cpu: 200m
+        memory: 400Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+  ## 只做集群监控——不额外采集 business ns（下一轮开）
+  additionalScrapeConfigs: []
+kubeApiServer:
+  enabled: true
+kubelet:
+  enabled: true
+  serviceMonitor:
+    metricRelabelings: []
+kubeControllerManager:
+  enabled: true
+kubeScheduler:
+  enabled: true
+kubeEtcd:
+  enabled: true
+  serviceMonitor:
+    selector:
+      matchLabels:
+        component: etcd
+kubeProxy:
+  enabled: true
+coreDns:
+  enabled: true
+kubeStateMetrics:
+  enabled: true
+nodeExporter:
+  enabled: true
+
+# ---- 告警规则只保留集群级 ----
+defaultRules:
+  create: true
+  rules:
+    alertmanager: true
+    etcd: true
+    kubeApiserver: true
+    kubeControllerManager: true
+    kubelet: true
+    kubeProxy: true
+    kubernetesSystem: true
+    kubeScheduler: true
+    node: true
+    prometheus: true
+    prometheusOperator: true
+    kubeStateMetrics: true
+    coreDns: true
+    windows: false
+
+# ---- node-exporter：避开 master-01 已占用的宿主机 9100（hostNetwork 用 19100）----
+prometheus-node-exporter:
+  enabled: true
+  service:
+    port: 19100
+    targetPort: 19100
+  prometheus:
+    monitor:
+      enabled: true
+      port: 19100

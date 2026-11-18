@@ -421,6 +421,9 @@ deploy/opic-k8s/
 │   ├── local-path-provisioner.yaml
 │   ├── fdb-operator.yaml    # RBAC/Deployment（含补漏的 Role）
 │   └── fdb-operator/apps.foundationdb.org_*.yaml   # 3 个 CRD
+├── monitoring/
+│   ├── README.md                        # 集群监控栈部署/访问/验证说明
+│   └── kube-prometheus-stack-values.yaml # kube-prometheus-stack 66.0.0 裁剪 values
 └── scripts/
     ├── 3fs-builder-oe.Dockerfile   # openEuler 编译镜像（当前）
     ├── oe-pack/                    # 运行镜像 Dockerfile + bake + config/mgmtd/fuse/init.sh/strip.sh

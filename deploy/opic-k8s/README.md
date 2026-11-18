@@ -11,6 +11,7 @@
   —— **全生命周期手册**（培训 + 投产）：环境、技术方案、编译、镜像、部署、验收、运维、22 条踩坑、投产检查表。
 - [`3fs-deployment-guide.md`](../../docs/opic-k8s/3fs-deployment-guide.md) / [`.html`](../../docs/opic-k8s/3fs-deployment-guide.html)
   —— 容器化部署指南（部署流程与验收细节）。
+- [`monitoring/README.md`](monitoring/README.md) —— **集群整体监控**（kube-prometheus-stack）：部署/访问/验证/下一轮规划。
 
 ## 组件拓扑（HA）
 

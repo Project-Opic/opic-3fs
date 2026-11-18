@@ -764,9 +764,15 @@ df -h /mnt/3fs                                # 容量水位
 
 ### 8.4 监控与日志
 
-- 3FS 自带 monitor reporter（`log` 类型），每个组件 `common.monitor` 段可加 reporter；
-- 关键指标：target 可用数、storage 磁盘使用率、eRDMA 收发字节/重传、FDB 延迟、fuse 挂载状态；
-- 日志：`kubectl -n 3fs logs <pod>`；组件日志级别在 `common.log.handlers` 的 `start_level`。
+- **集群整体监控（已部署 2026-11-18）**：ns `monitoring` 的 `kube-prometheus-stack`（release `kps`），
+  覆盖 API server / kubelet / controller-manager / scheduler / etcd / coredns / 节点(node-exporter) /
+  kube-state-metrics / operator。访问与验证见
+  `deploy/opic-k8s/monitoring/README.md`。
+- **3FS 应用指标（未部署，规划中）**：3FS 自带 monitor reporter，组件 `[common.monitor]` 段可加 reporter；
+  关键指标：target 可用数、storage 磁盘使用率、eRDMA 收发字节/重传、FDB 延迟、fuse 挂载状态。
+  当前组件 `default_report_metrics=false`，需开启 + ServiceMonitor 才可采集。
+- **日志**：`kubectl -n 3fs logs <pod>`；组件日志级别在 `common.log.handlers` 的 `start_level`；
+  Loki 日志采集集群栈未装。
 
 ---
 
