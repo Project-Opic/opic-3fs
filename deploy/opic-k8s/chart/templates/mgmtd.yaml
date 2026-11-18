@@ -27,9 +27,15 @@ data:
     [common.monitor]
     collect_period = '60s'
     num_collectors = 1
-
+{{- if .Values.monitor.enabled }}
+    [[common.monitor.reporters]]
+    type = 'monitor_collector'
+    [common.monitor.reporters.monitor_collector]
+    remote_ip = '{{ .Values.monitor.collectorAddress }}'
+{{- else }}
     [[common.monitor.reporters]]
     type = 'log'
+{{- end }}
 
     [server.service]
     allow_heartbeat_from_unregistered = true

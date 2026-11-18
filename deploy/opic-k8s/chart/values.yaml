@@ -8,6 +8,12 @@ imageTag: src-ab363af
 # 镜像已在三个节点预热，不再走 Always 拉取
 imagePullPolicy: IfNotPresent
 
+# 3FS 监控：可选把各组件指标上报到 monitor_collector（聚合后写 ClickHouse）
+# 部署见 deploy/opic-k8s/manifests/monitor/；默认关闭（保持 log reporter）
+monitor:
+  enabled: false
+  collectorAddress: "monitor-collector.monitor.svc.cluster.local:10000"
+
 # RDMA 前置条件（硬性）：
 #   1. 每个节点已安装官方 eRDMA 驱动（erdma_installer-latest，DKMS 构建），
 #      且 /sys/class/infiniband/erdma_0/ports/1/gid_attrs/types/* 存在 "RoCE v2" 类型 GID；
