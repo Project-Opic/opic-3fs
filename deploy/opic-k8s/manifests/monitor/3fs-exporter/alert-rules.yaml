@@ -1,0 +1,53 @@
+# 3FS 字段级告警规则（PrometheusRule，由 kube-prometheus-stack 的 operator 加载）
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: 3fs-field-rules
+  namespace: monitoring
+  labels:
+    app: kube-prometheus-stack
+    release: kps
+spec:
+  groups:
+  - name: 3fs-field.rules
+    rules:
+    - alert: 3FSStorageDown
+      expr: |
+        opic_3fs_nodes_up != 3
+      for: 2m
+      labels:
+        severity: critical
+        component: 3fs
+      annotations:
+        summary: "3FS storage 节点在线数异常"
+        description: "当前 opic_3fs_nodes_up={{ $value }}，期望 3。检查 storage Pod / 网络。"
+    - alert: 3FSDiskWatermark
+      expr: |
+        opic_3fs_disk_usage_ratio > 0.85
+      for: 10m
+      labels:
+        severity: warning
+        component: 3fs
+      annotations:
+        summary: "3FS 数据盘使用率超 85%"
+        description: "节点 {{ $labels.node }} 使用率 {{ $value | humanizePercentage }}，接近写满需扩容。"
+    - alert: 3FSDiskCritical
+      expr: |
+        opic_3fs_disk_usage_ratio > 0.95
+      for: 5m
+      labels:
+        severity: critical
+        component: 3fs
+      annotations:
+        summary: "3FS 数据盘使用率超 95%"
+        description: "节点 {{ $labels.node }} 使用率 {{ $value | humanizePercentage }}，写入可能被拒。"
+    - alert: 3FSTargetsDegraded
+      expr: |
+        opic_3fs_targets_healthy < opic_3fs_targets_total
+      for: 5m
+      labels:
+        severity: warning
+        component: 3fs
+      annotations:
+        summary: "3FS target 有异常"
+        description: "节点 {{ $labels.node }} 健康 {{ $value }}/{{ $labels.total }} 个 target 异常。"

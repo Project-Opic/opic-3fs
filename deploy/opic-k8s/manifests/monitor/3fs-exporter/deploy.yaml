@@ -1,0 +1,75 @@
+# 3fs-exporter Deployment + Service（ns monitor，Metrics 由 Prometheus ServiceMonitor 采集）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: 3fs-exporter
+  namespace: monitoring
+  labels:
+    app: 3fs-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: 3fs-exporter
+  template:
+    metadata:
+      labels:
+        app: 3fs-exporter
+    spec:
+      containers:
+      - name: exporter
+        image: registry.opic-dev.ccoe.vip:18700/opic/3fs-exporter:v0.1.0
+        imagePullPolicy: IfNotPresent
+        args:
+        - -listen=:9230
+        - -ch-url=http://clickhouse.monitor.svc.cluster.local:8123
+        - -user=default
+        - -pass=3fs-monitor
+        ports:
+        - name: metrics
+          containerPort: 9230
+        readinessProbe:
+          httpGet:
+            path: /metrics
+            port: metrics
+          initialDelaySeconds: 5
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: 3fs-exporter
+  namespace: monitoring
+  labels:
+    app: 3fs-exporter
+spec:
+  type: ClusterIP
+  selector:
+    app: 3fs-exporter
+  ports:
+  - name: metrics
+    port: 9230
+    targetPort: 9230
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: 3fs-exporter
+  namespace: monitoring
+  labels:
+    app: 3fs-exporter
+    release: kps
+spec:
+  selector:
+    matchLabels:
+      app: 3fs-exporter
+  endpoints:
+  - port: metrics
+    interval: 30s
