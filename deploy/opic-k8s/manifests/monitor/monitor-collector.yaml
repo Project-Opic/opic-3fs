@@ -33,7 +33,7 @@ data:
     rotate_on_open = false
     start_level = 'NONE'
     stream_type = 'STDERR'
-    writer_type = 'FILE'
+    writer_type = 'STREAM'
 
     [[common.log.handlers]]
     async = false
@@ -46,6 +46,18 @@ data:
     start_level = 'ERR'
     stream_type = 'STDERR'
     writer_type = 'FILE'
+
+    [[common.log.handlers]]
+    async = false
+    file_path = '/var/log/3fs/monitor_collector_main-fatal.log'
+    max_file_size = '100MB'
+    max_files = 10
+    name = 'fatal'
+    rotate = true
+    rotate_on_open = false
+    start_level = 'FATAL'
+    stream_type = 'STDERR'
+    writer_type = 'STREAM'
 
     [server.base.independent_thread_pool]
     bg_thread_pool_stratetry = 'SHARED_QUEUE'
@@ -130,7 +142,7 @@ data:
     [server.monitor_collector.reporter.clickhouse]
     db = '3fs'
     host = 'clickhouse.monitor.svc.cluster.local'
-    passwd = ''
+    passwd = '3fs-monitor'
     port = '9000'
     user = 'default'
 ---
@@ -155,6 +167,8 @@ spec:
       - name: monitor-collector
         image: registry.opic-dev.ccoe.vip:18700/opic/3fs-monitor-collector:oe-487d710
         imagePullPolicy: IfNotPresent
+        securityContext:
+          privileged: true
         ports:
         - name: mc
           containerPort: 10000
@@ -169,6 +183,9 @@ spec:
           subPath: monitor_collector_main.toml
         - name: log
           mountPath: /var/log/3fs
+        - name: rdma-devices
+          mountPath: /dev/infiniband
+          readOnly: true
         resources:
           requests:
             cpu: 100m
@@ -182,6 +199,10 @@ spec:
           name: monitor-collector
       - name: log
         emptyDir: {}
+      - name: rdma-devices
+        hostPath:
+          path: /dev/infiniband
+          type: Directory
 ---
 apiVersion: v1
 kind: Service
@@ -192,6 +213,7 @@ metadata:
     app: monitor-collector
 spec:
   type: ClusterIP
+  clusterIP: 10.96.228.96
   selector:
     app: monitor-collector
   ports:

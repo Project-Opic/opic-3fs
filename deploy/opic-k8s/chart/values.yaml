@@ -12,7 +12,7 @@ imagePullPolicy: IfNotPresent
 # 部署见 deploy/opic-k8s/manifests/monitor/；默认关闭（保持 log reporter）
 monitor:
   enabled: false
-  collectorAddress: "monitor-collector.monitor.svc.cluster.local:10000"
+  collectorAddress: "10.96.228.96:10000"
 
 # RDMA 前置条件（硬性）：
 #   1. 每个节点已安装官方 eRDMA 驱动（erdma_installer-latest，DKMS 构建），

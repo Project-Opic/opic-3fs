@@ -1,5 +1,5 @@
 # ClickHouse 单实例（3FS 监控指标库）
-# 镜像源：docker.1ms.run（157 可拉）；local-path 持久化
+# 镜像源：内网 registry（由 docker.1panel.live 中转推送）；local-path 持久化
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -45,8 +45,15 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
       - name: clickhouse
-        image: docker.1ms.run/clickhouse/clickhouse-server:24.8
+        image: registry.opic-dev.ccoe.vip:18700/opic/clickhouse-server:24.8
         imagePullPolicy: IfNotPresent
+        env:
+        - name: CLICKHOUSE_PASSWORD
+          value: "3fs-monitor"
+        - name: CLICKHOUSE_USER
+          value: "default"
+        - name: CLICKHOUSE_DB
+          value: "3fs"
         ports:
         - name: http
           containerPort: 8123
