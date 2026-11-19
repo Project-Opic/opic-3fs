@@ -1,0 +1,20 @@
+# Grafana 增强：ClickHouse 插件（走代理安装）+ 持久化（local-path PVC）
+grafana:
+  persistence:
+    enabled: true
+    type: sts
+    storageClassName: local-path
+    accessModes: [ "ReadWriteOnce" ]
+    size: 20Gi
+  sidecar:
+    datasources:
+      enabled: true
+      label: grafana_datasource
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+  env:
+    GF_INSTALL_PLUGINS: "grafana-clickhouse-datasource"
+    HTTPS_PROXY: "http://10.26.8.196:13228"
+    HTTP_PROXY: "http://10.26.8.196:13228"
+    NO_PROXY: "localhost,127.0.0.1,10.96.0.0/12,10.68.0.0/16,10.0.0.0/8,.svc,.cluster.local"

@@ -1,0 +1,13 @@
+# Grafana 镜像内网化（docker.io/quay 在节点上不稳定）
+grafana:
+  image:
+    registry: registry.opic-dev.ccoe.vip:18700
+    repository: opic/grafana
+    tag: 11.3.0
+  sidecar:
+    image:
+      registry: registry.opic-dev.ccoe.vip:18700
+      repository: opic/k8s-sidecar
+      tag: 1.28.0
+  test:
+    enabled: false
