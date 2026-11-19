@@ -248,6 +248,7 @@ bash 3fs/scripts/acceptance.sh <旧tag> <旧sha8> --with-io --with-rdma
 | 4 | admin-cli 是裸 Pod | 不刷新则管控通道/验收镜像检查不过 | 用 §5.4 脚本；后续可考虑改成 Deployment 由 operator 管 |
 | 5 | operator 不做 drift 检查 | 配置飘移只在 preflight 阶段发现 | preflight 必须跑，不能跳 `--skip-drift` |
 | 6 | 路径 A 不改 values | 下次 `helm upgrade` 会打回旧 tag | §5.6 第 2 步必须做 |
+| 7 | **helm upgrade 用错 chart 目录**：仓库 `deploy/opic-k8s/chart` 的 values `imageTag` 是模板示例（`src-ab363af`） | 实测曾把整集群静默降级到第一轮 fork 镜像（ReleaseVersion `ab363af4`） | **只允许** `helm upgrade /opt/opic/3fs/chart`（线上权威 values）；升级前 `grep imageTag <chart>/values.yaml` 确认目标 tag |
 
 ## 9. 实测基线（2026-11-17，`opic-uat-k8s`，3 节点）
 

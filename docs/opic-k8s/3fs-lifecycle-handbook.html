@@ -239,7 +239,7 @@
     <a href="#s8-3" class="sub">8.3 扩容</a>
     <a href="#s8-4" class="sub">8.4 监控与日志</a>
 
-    <a href="#s9"><span class="num">9</span>踩坑总表（22 条）</a>
+    <a href="#s9"><span class="num">9</span>踩坑总表（24 条）</a>
     <a href="#s10"><span class="num">10</span>投产检查表</a>
 
     <a href="#s11"><span class="num">11</span>附录</a>
@@ -931,6 +931,8 @@ df -h /mnt/3fs                                <span class="c"># 容量水位</sp
   <tr><td>pod <code>CrashLoopBackOff</code>，日志 <code>ConfigRedundantKey</code></td><td>chart toml 有上游不认识的 key（升级后常见）</td><td>对照 <code>configs/*.toml</code> 删除/改名（<a href="#s6-4">§6.4</a> 步骤 2）</td></tr>
   <tr><td><code>Empty mgmtdServers</code> / <code>ConfigRedundantKey: server.mgmtd</code></td><td>meta 用了 <code>server.mgmtd</code></td><td>改 <code>server.mgmtd_client</code></td></tr>
   <tr><td><code>Init launcher config failed ... invalid address: {}</code></td><td>mgmtd 地址是 DNS 但镜像未打 NamedAddress 补丁</td><td>用打了 <code>b69e951</code>+<code>24711e6</code> 的构建（<a href="#s3-8">§3.8</a>）</td></tr>
+  <tr><td>helm upgrade 后组件变回旧版本镜像（ReleaseVersion 尾缀回退）</td><td>用了仓库 chart（values <code>imageTag</code> 为模板值）而非线上权威 chart</td><td>必须 <code>helm upgrade /opt/opic/3fs/chart</code>；升级前 <code>grep imageTag</code> 确认目标 tag</td></tr>
+  <tr><td>fuse 新 pod <code>CreateContainerError: transport endpoint is not connected</code></td><td>旧 fuse 死挂载残留（踩坑 9 变体：pod 未起时挂载点已死）</td><td>节点 <code>umount -l /mnt/3fs; fusermount -uz /mnt/3fs</code> 后删 pod 重建</td></tr>
   <tr><td><code>IBDeviceNotFound</code> / GID 查询失败</td><td>eRDMA 驱动无 <code>RoCE v2</code> GID</td><td>装 <code>erdma_installer-latest</code> + <code>compat_mode=Y</code>（<a href="#s2-3">§2.3</a>）</td></tr>
   <tr><td><code>connectConfig_.max_sge 16 &gt; device max_sge 1</code></td><td>新增了没配 <code>max_sge</code> 的 RDMA client 段</td><td>全部 client 段补 <code>max_sge = 1</code></td></tr>
   <tr><td><code>7016 NoRDMAInterface</code></td><td>管理面走了 TCP</td><td>地址必须 <code>RDMA://</code>，不要试图 TCP 降级</td></tr>
@@ -960,7 +962,7 @@ df -h /mnt/3fs                                <span class="c"># 容量水位</sp
 
 <!-- ============ 9 ============ -->
 <section id="s9">
-<h2>9. 踩坑总表（22 条）</h2>
+<h2>9. 踩坑总表（24 条）</h2>
 <table>
   <tr><th>#</th><th>现象</th><th>根因</th><th>处置</th></tr>
   <tr><td>1</td><td>FDB pod 全 CrashLoop</td><td>operator v2.0.0 默认 unified 镜像</td><td>CR 显式 <code>imageType: split</code></td></tr>

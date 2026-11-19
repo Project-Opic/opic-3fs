@@ -776,7 +776,7 @@ df -h /mnt/3fs                                # 容量水位
 
 ---
 
-## 9. 踩坑总表（22 条）
+## 9. 踩坑总表（24 条）
 
 | # | 现象 | 根因 | 处置 |
 |---|---|---|---|
@@ -802,6 +802,8 @@ df -h /mnt/3fs                                # 容量水位
 | 20 | rocksdb `-Werror` 编译失败 | rocksdb 自带 -Werror + clang17 新告警 | sed 掉 rocksdb 的 `-Werror` |
 | 21 | 打包 ldd 断言失败/运行缺库 | 漏 libibverbs/jemalloc/libunwind/libatomic | 运行基座补包（§5.2） |
 | 22 | fuse `invalid address: {}` | 上游 Address 只认数字 IPv4 | cherry-pick fork NamedAddress（§3.8） |
+| 23 | helm upgrade 后组件变回旧版本镜像（ReleaseVersion 尾缀回退） | 用了仓库 chart（values `imageTag` 为模板值）而非线上权威 chart | 必须 `helm upgrade /opt/opic/3fs/chart`；升级前 `grep imageTag` 确认目标 tag |
+| 24 | fuse 新 pod CreateContainerError `transport endpoint is not connected` | 旧 fuse 死挂载残留（踩坑 9 变体：pod 未起时挂载点已死） | 节点 `umount -l /mnt/3fs; fusermount -uz /mnt/3fs` 后删 pod 重建 |
 
 ---
 
