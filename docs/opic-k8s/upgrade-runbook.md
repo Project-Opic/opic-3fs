@@ -249,6 +249,7 @@ bash 3fs/scripts/acceptance.sh <旧tag> <旧sha8> --with-io --with-rdma
 | 5 | operator 不做 drift 检查 | 配置飘移只在 preflight 阶段发现 | preflight 必须跑，不能跳 `--skip-drift` |
 | 6 | 路径 A 不改 values | 下次 `helm upgrade` 会打回旧 tag | §5.6 第 2 步必须做 |
 | 7 | **helm upgrade 用错 chart 目录**：仓库 `deploy/opic-k8s/chart` 的 values `imageTag` 是模板示例（`src-ab363af`） | 实测曾把整集群静默降级到第一轮 fork 镜像（ReleaseVersion `ab363af4`） | **只允许** `helm upgrade /opt/opic/3fs/chart`（线上权威 values）；升级前 `grep imageTag <chart>/values.yaml` 确认目标 tag |
+| 8 | **线上 chart 模板/values 落后仓库**：仓库模板加了 `monitor.enabled` 等新特性，但线上 `/opt/opic/3fs/chart` 模板仍是旧的 → `--set monitor.enabled=true` 静默无效（组件 reporter 保持 log，指标断流） | 2026-11-19 实测：回滚后用仓库版模板 upgrade，`opic_3fs_nodes_up=0`、3FSStorageDown firing，CH 断流 2h | 仓库模板有 monitor 等特性改动时，**先 `scp` 同步 4 个组件模板 + `values.yaml` 的 monitor 段到线上 chart 再 upgrade**；升级后核 `list-nodes`/CH `max(TIMESTAMP)` 确认指标恢复 |
 
 ## 9. 实测基线（2026-11-17，`opic-uat-k8s`，3 节点）
 
