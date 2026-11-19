@@ -1,0 +1,40 @@
+# 157 入口 traefik 路由（*.opic-dev.ccoe.vip → 集群 ingress-nginx）
+
+## 拓扑
+
+```
+浏览器 https://<svc>.opic-dev.ccoe.vip (DNS → 10.26.8.157)
+  → 157 traefik (:443, 通配证书 *.opic-dev.ccoe.vip)
+  → file provider 动态路由（本目录 opic-monitoring.yml）
+  → 集群 ingress-nginx NodePort (10.0.0.61|.60|.59:30268)
+  → 集群 Ingress（按 Host 路由）→ svc
+```
+
+## 为什么整域名入口在 157
+
+`*.opic-dev.ccoe.vip` 统一解析到 10.26.8.157（公共入口机，Harbor/redis 等也在这）。
+集群节点 IP（10.0.0.x）仅内网可达，301/30268 是 ingress-nginx NodePort（80 映射 30268）。
+域名 → 157:443 → traefik → node:30268 才是浏览器可达路径。
+
+## 路由文件
+
+- 位置：`/etc/traefik/dynamic/opic-monitoring.yml`（traefik file provider watch 热加载）
+- 本目录为归档副本（改后同步 157）
+- 后端 6 域名 → 同一 `mn-ingress` 服务（3 节点轮询）+ healthCheck /healthz（ingress-nginx 探活）
+- **passHostHeader: true** 关键：集群 ingress 按 Host 路由，必须保留原始 Host
+
+## 认证（集群 ingress 层）
+
+- prometheus/alertmanager/clickhouse/loki/3fs-exporter：Basic Auth `opic`/`opic-monitoring`
+- grafana：自带登录页（admin/opic-monitoring）
+- 无认证访问 prometheus → 401（已验）
+
+## 验证（实测 2026-11-19）
+
+```bash
+curl -k -u opic:opic-monitoring --resolve prometheus.opic-dev.ccoe.vip:443:127.0.0.1 \
+  https://prometheus.opic-dev.ccoe.vip/-/ready          # HTTP 200
+curl -k --resolve grafana.opic-dev.ccoe.vip:443:127.0.0.1 \
+  https://grafana.opic-dev.ccoe.vip/api/health           # grafana json
+# 6 域名 + registry(Harbor) 全部验证通过；prometheus 无认证 401
+```

@@ -1,0 +1,46 @@
+# OPIC 监控服务路由 — *.opic-dev.ccoe.vip :443 → 集群 ingress-nginx NodePort (10.0.0.61:30268)
+# 后端 basic auth 由集群 ingress 处理（opic/opic-monitoring）；grafana 走自带登录页
+http:
+  routers:
+    m-grafana:
+      rule: "Host(`grafana.opic-dev.ccoe.vip`)"
+      entryPoints: [websecure]
+      service: mn-ingress
+      tls: {}
+    m-prometheus:
+      rule: "Host(`prometheus.opic-dev.ccoe.vip`)"
+      entryPoints: [websecure]
+      service: mn-ingress
+      tls: {}
+    m-alertmanager:
+      rule: "Host(`alertmanager.opic-dev.ccoe.vip`)"
+      entryPoints: [websecure]
+      service: mn-ingress
+      tls: {}
+    m-clickhouse:
+      rule: "Host(`clickhouse.opic-dev.ccoe.vip`)"
+      entryPoints: [websecure]
+      service: mn-ingress
+      tls: {}
+    m-loki:
+      rule: "Host(`loki.opic-dev.ccoe.vip`)"
+      entryPoints: [websecure]
+      service: mn-ingress
+      tls: {}
+    m-3fs-exporter:
+      rule: "Host(`3fs-exporter.opic-dev.ccoe.vip`)"
+      entryPoints: [websecure]
+      service: mn-ingress
+      tls: {}
+  services:
+    mn-ingress:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://10.0.0.61:30268"
+          - url: "http://10.0.0.60:30268"
+          - url: "http://10.0.0.59:30268"
+        healthCheck:
+          path: /healthz
+          interval: 15s
+          timeout: 5s
