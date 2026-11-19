@@ -1,0 +1,97 @@
+# *.opic-dev.ccoe.vip 远程访问（nginx ingress, NodePort 30268）
+# DNS/hosts: *.opic-dev.ccoe.vip → 任一 K8s 节点 IP（10.0.0.59/.60/.61）
+# 认证：grafana 有登录页；prometheus/alertmanager 加 basic auth（opic/opic-monitoring）
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: opic-monitoring
+  namespace: monitoring
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: grafana.opic-dev.ccoe.vip
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: kps-grafana
+            port:
+              name: http-web
+  - host: prometheus.opic-dev.ccoe.vip
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: kps-kube-prometheus-stack-prometheus
+            port:
+              name: http-web
+  - host: alertmanager.opic-dev.ccoe.vip
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: kps-kube-prometheus-stack-alertmanager
+            port:
+              name: http-web
+  - host: 3fs-exporter.opic-dev.ccoe.vip
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: 3fs-exporter
+            port:
+              name: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: opic-prometheus-auth
+  namespace: monitoring
+  annotations:
+    nginx.ingress.kubernetes.io/auth-type: basic
+    nginx.ingress.kubernetes.io/auth-secret: ingress-basic-auth
+    nginx.ingress.kubernetes.io/auth-realm: "OPIC Monitoring"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: prometheus.opic-dev.ccoe.vip
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: kps-kube-prometheus-stack-prometheus
+            port:
+              name: http-web
+  - host: alertmanager.opic-dev.ccoe.vip
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: kps-kube-prometheus-stack-alertmanager
+            port:
+              name: http-web
+  - host: 3fs-exporter.opic-dev.ccoe.vip
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: 3fs-exporter
+            port:
+              name: metrics
