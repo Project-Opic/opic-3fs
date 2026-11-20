@@ -18,7 +18,7 @@ spec:
     spec:
       containers:
       - name: exporter
-        image: registry.opic-dev.ccoe.vip:18700/opic/3fs-exporter:v0.1.0
+        image: registry.opic-dev.ccoe.vip:18700/opic/3fs-exporter:v0.1.6
         imagePullPolicy: IfNotPresent
         args:
         - -listen=:9230
@@ -34,6 +34,16 @@ spec:
             port: metrics
           initialDelaySeconds: 5
           periodSeconds: 15
+        # 存活探针只看进程是否还能服务，不用 /healthz：
+        # /healthz 在 ClickHouse 不可用时返回 503，用它做 liveness 会导致
+        # CH 抖动时 exporter 被反复重启（反而拿不到恢复后的数据）。
+        livenessProbe:
+          httpGet:
+            path: /metrics
+            port: metrics
+          initialDelaySeconds: 20
+          periodSeconds: 30
+          failureThreshold: 5
         resources:
           requests:
             cpu: 10m
