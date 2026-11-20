@@ -239,7 +239,7 @@
     <a href="#s8-3" class="sub">8.3 扩容</a>
     <a href="#s8-4" class="sub">8.4 监控与日志</a>
 
-    <a href="#s9"><span class="num">9</span>踩坑总表（24 条）</a>
+    <a href="#s9"><span class="num">9</span>踩坑总表（25 条）</a>
     <a href="#s10"><span class="num">10</span>投产检查表</a>
 
     <a href="#s11"><span class="num">11</span>附录</a>
@@ -941,6 +941,7 @@ df -h /mnt/3fs                                <span class="c"># 容量水位</sp
   <tr><td>init Job 缺失 / 想重跑</td><td>post-install hook 不随 upgrade 重跑</td><td><code>helm template -s templates/init-job.yaml -n 3fs | kubectl apply -n 3fs -f -</code></td></tr>
   <tr><td>FDB pod <code>FailedMount fdb-meta-3fs-config</code></td><td>operator 先建空 CM 再填 cluster-file</td><td>等自愈；确认 CR <code>RECONCILED</code></td></tr>
   <tr><td>节点拉镜像 x509</td><td>certs.d 未配/目录名错</td><td><a href="#s2-5">§2.5</a>，<code>crictl pull</code> 验证</td></tr>
+  <tr><td>监控域名浏览器打开跳 Harbor / 报 404</td><td>浏览器默认 80，而 157:80 是 Harbor nginx（<code>308 → :18700</code>），不是 traefik</td><td>Harbor nginx 加监控域名 <code>301 → https://$host</code>（<a href="#s9">踩坑 25</a>，<code>deploy/opic-k8s/monitoring/harbor-entry/</code>）</td></tr>
 </table>
 
 <h3 id="s8-3">8.3 扩容</h3>
@@ -962,7 +963,7 @@ df -h /mnt/3fs                                <span class="c"># 容量水位</sp
 
 <!-- ============ 9 ============ -->
 <section id="s9">
-<h2>9. 踩坑总表（24 条）</h2>
+<h2>9. 踩坑总表（25 条）</h2>
 <table>
   <tr><th>#</th><th>现象</th><th>根因</th><th>处置</th></tr>
   <tr><td>1</td><td>FDB pod 全 CrashLoop</td><td>operator v2.0.0 默认 unified 镜像</td><td>CR 显式 <code>imageType: split</code></td></tr>
@@ -987,6 +988,9 @@ df -h /mnt/3fs                                <span class="c"># 容量水位</sp
   <tr><td>20</td><td>rocksdb <code>-Werror</code> 编译失败</td><td>rocksdb 自带 -Werror + clang17 新告警</td><td>sed 掉 rocksdb 的 <code>-Werror</code></td></tr>
   <tr><td>21</td><td>打包 ldd 断言失败/运行缺库</td><td>漏 libibverbs/jemalloc/libunwind/libatomic</td><td>运行基座补包（<a href="#s5-2">§5.2</a>）</td></tr>
   <tr><td>22</td><td>fuse <code>invalid address: {}</code></td><td>上游 Address 只认数字 IPv4</td><td>cherry-pick fork NamedAddress（<a href="#s3-8">§3.8</a>）</td></tr>
+  <tr><td>23</td><td>helm upgrade 后组件变回旧版本镜像（ReleaseVersion 尾缀回退）</td><td>用了仓库 chart（values <code>imageTag</code> 为模板值）而非线上权威 chart</td><td>必须 <code>helm upgrade /opt/opic/3fs/chart</code>；升级前 <code>grep imageTag</code> 确认目标 tag</td></tr>
+  <tr><td>24</td><td>fuse 新 pod <code>CreateContainerError: transport endpoint is not connected</code></td><td>旧 fuse 死挂载残留（踩坑 9 变体：pod 未起时挂载点已死）</td><td>节点 <code>umount -l /mnt/3fs; fusermount -uz /mnt/3fs</code> 后删 pod 重建</td></tr>
+  <tr><td>25</td><td>配好域名后浏览器访问监控服务"全部跳 Harbor / 报 404"</td><td><code>*.opic-dev.ccoe.vip</code> 解析到 157，浏览器默认走 <b>80</b>，而 157:80 是 <b>Harbor nginx</b>（无条件 <code>308 https://$host:18700</code>），不是 traefik；只配 443 时 <code>curl https://host</code> 仍全部通过，问题被掩盖</td><td>Harbor nginx <code>conf.d/*.server.conf</code> 加 server 块：6 个监控域名 <code>301 → https://$host</code>（443 traefik），同文件用 <code>map</code> 复刻其余 host 的 <code>308 → :18700</code>（该 include 先于 Harbor 的 8080 块，会成为默认 server）。见 <code>deploy/opic-k8s/monitoring/harbor-entry/</code></td></tr>
 </table>
 </section>
 

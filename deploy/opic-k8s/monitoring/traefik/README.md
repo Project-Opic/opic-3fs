@@ -2,13 +2,24 @@
 
 ## 拓扑
 
+浏览器默认先用 **http(80)** 打开域名，因此有两条入口，缺一不可：
+
 ```
-浏览器 https://<svc>.opic-dev.ccoe.vip (DNS → 10.26.8.157)
-  → 157 traefik (:443, 通配证书 *.opic-dev.ccoe.vip)
+① 浏览器 http://<svc>.opic-dev.ccoe.vip (DNS → 10.26.8.157, :80)
+  → 157:80 = Harbor nginx 容器（不是 traefik！）
+  → 见 ../harbor-entry/：6 个监控域名 301 → https://<host>/
+  → 回到下面的 ②
+
+② 浏览器 https://<svc>.opic-dev.ccoe.vip (:443)
+  → 157 traefik（通配证书 *.opic-dev.ccoe.vip）
   → file provider 动态路由（本目录 opic-monitoring.yml）
   → 集群 ingress-nginx NodePort (10.0.0.61|.60|.59:30268)
   → 集群 Ingress（按 Host 路由）→ svc
 ```
+
+> ⚠️ 只配 ② 不够：157 的 80 端口是 Harbor nginx，未加 ① 时浏览器
+> （默认 http）会 308 到 `https://<host>:18700`，表现为"全部跳 Harbor / 404"。
+> 详见 `../harbor-entry/README.md`。
 
 ## 为什么整域名入口在 157
 
