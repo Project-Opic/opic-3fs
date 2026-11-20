@@ -1,119 +1,184 @@
-# 集群整体监控（kube-prometheus-stack）
+# OPIC 监控栈（kube-prometheus-stack + ClickHouse + Loki + 3fs-exporter）
 
-> **状态**：已部署（2026-11-18，ns `monitoring`，release `kps`，chart `kube-prometheus-stack 66.0.0`）
-> **范围**：本轮只做 **K8s 集群整体监控**（API server / kubelet / controller-manager / scheduler / etcd / coredns / 节点 / kube-state-metrics / operator）。
-> 3FS 应用层采集与日志（Loki）下一轮做。
+> **状态**：全部组件已部署并验证（最后核对 2026-11-20）
+> **命名空间**：`monitoring`（Prometheus/Grafana/Alertmanager/3fs-exporter）、`monitor`（ClickHouse/Loki/monitor-collector）
+> **Helm release**：`kps`（`kube-prometheus-stack 66.0.0`，ns `monitoring`）
+> **3FS release**：`3fs`（ns `3fs`，线上权威 chart `/opt/opic/3fs/chart`）
 
-## 组件
+## 一、访问入口（`*.opic-dev.ccoe.vip`）
+
+### 域名总表
+
+| 域名 | 服务 | 认证 | 说明 |
+|---|---|---|---|
+| `grafana.opic-dev.ccoe.vip` | Grafana 11.3.0 | 自带登录页 `admin` / `opic-monitoring` | 看板/日志查询主入口 |
+| `prometheus.opic-dev.ccoe.vip` | Prometheus | Basic Auth `opic` / `opic-monitoring` | 根路径 302 → `/graph` |
+| `alertmanager.opic-dev.ccoe.vip` | Alertmanager 0.27 | Basic Auth | 告警静默/查看 |
+| `clickhouse.opic-dev.ccoe.vip` | ClickHouse HTTP 8123 | Basic Auth | `/ping` → `Ok.` |
+| `loki.opic-dev.ccoe.vip` | Loki 3.4.2 | Basic Auth | `/` → 302 `/ready`（无 Web UI） |
+| `3fs-exporter.opic-dev.ccoe.vip` | 3fs-exporter `:9230` | Basic Auth | 仅 `/metrics`（根 404 正常） |
+
+Basic Auth 账号：**`opic` / `opic-monitoring`**（secret `ingress-basic-auth`，ns `monitoring` 与 `monitor` 各一份）。
+
+### 入口链路（三节点，缺一不可）
+
+```
+浏览器 http://<host>  (DNS 轮询 157/158/159, :80)
+  → Harbor nginx（三台的 80 都是它，不是 traefik！）
+     · 6 个监控域名 → 301 https://<host>/
+     · 其它 host   → 308 https://<host>:18700（Harbor 原行为，未改）
+  → https://<host> (:443)
+  → traefik（三台各一份 file provider 路由）
+  → 集群 ingress-nginx NodePort 10.0.0.61|.60|.59:30268（passHostHeader）
+  → 集群 Ingress（按 Host 路由）→ Service
+```
+
+- 配置归档：`traefik/opic-monitoring.yml`（443 路由 + Loki 根 302）、`harbor-entry/opic-monitoring.server.conf`（80 分派）
+- **必须三台都放**（157/158/159）。只配一台会出现"有时正常、有时跳 Harbor"——DNS 是轮询的
+- TLS：traefik 通配证书由内部 CA「OPIC Platform CA」签发，SAN 含 `*.opic-dev.ccoe.vip` + 三台 IP；未信任该 CA 时浏览器告警，导入 `traefik/ca.crt` 可消除
+
+## 二、组件
 
 | 组件 | 镜像 | 说明 |
 |---|---|---|
-| Prometheus | `quay.io/prometheus/prometheus:v2.55.0` | 指标存储，retention 7d |
-| Prometheus Operator | `quay.io/prometheus-operator/prometheus-operator:v0.78.1` | 调谐 ServiceMonitor/PrometheusRule |
-| Alertmanager | `alertmanager:v0.27.0` | 告警（当前只有 default receiver，未接通知） |
-| Grafana | `grafana/grafana`（7.85.0） | 看板，admin/opic-monitoring |
-| kube-state-metrics | `registry.k8s.io/kube-state-metrics:v2.13.0` | 集群对象状态指标 |
-| node-exporter | `quay.io/prometheus/node-exporter:v1.8.2` | 节点指标（**端口 19100**，避开宿主机已有 9100） |
+| Prometheus | `prometheus:v2.55.0` | 指标存储，retention 7d |
+| Prometheus Operator | `prometheus-operator:v0.78.1` | 调谐 ServiceMonitor / PrometheusRule |
+| Alertmanager | `alertmanager:v0.27.0` | 2 副本 STS；`null` receiver 吞 Watchdog 心跳 |
+| Grafana | `grafana/grafana 11.3.0` | **STS `kps-grafana-0` + PVC 20Gi（local-path）**，插件 `grafana-clickhouse-datasource v4.23.5` |
+| kube-state-metrics | `kube-state-metrics:v2.13.0` | 集群对象状态 |
+| node-exporter | `node-exporter:v1.8.2` | **端口 19100**（master-01 已有 9100） |
+| 3fs-exporter | `registry.opic-dev.ccoe.vip:18700/opic/3fs-exporter:v0.1.5` | 查 CH 转 Prometheus 指标，ns `monitoring` |
+| ClickHouse | `clickhouse:24.8` | ns `monitor`，PVC 20Gi，`default` / `3fs-monitor` |
+| monitor-collector | `3fs-monitor-collector:oe-487d710` | 3FS reporter 汇聚，固定 ClusterIP `10.96.228.96:10000` |
+| Loki | `loki:3.4.2` | ns `monitor`，单副本 STS，fs/tsdb，14d，PVC 30Gi |
+| promtail | `promtail:3.4.2` | DaemonSet 三节点，采集 `/var/log/pods` |
 
-## 关键决策（踩过的坑）
+## 三、3FS 应用指标
 
-1. **镜像源**：
-   - `registry.k8s.io` 在 157/节点不可达 → kube-state-metrics 用原镜像即可（节点 containerd 直连 quay 通，registry.k8s.io 偶发抖断后重试成功 9.5s）；
-   - `quay.io` 直连可达（operator/node-exporter 用它）；
-   - `docker.io` 的镜像走节点 containerd hosts.toml 的 5 个镜像站。
-   - 157 的 docker CLI **不能**直拉外部大镜像（超时），所以 chart 由**本机（有网）下载打包后 scp** 到 157，离线 helm install。
-2. **admission webhook**：`admissionWebhooks.enabled: true`（默认）。**不能**关，否则 operator deployment 挂载 `tls-secret` 卷失败 → certgen job 会生成该 secret。`tlsProxy.enabled: false`。
-3. **node-exporter 端口**：master-01 宿主机已有一个 `node_exporter`（infra），占 9100。chart 默认 `hostNetwork: true` 会撞 9100 → 设 `service.port: 19100` + `service.targetPort: 19100`，Pod 与 Service 全线 19100。
-4. **helm install 用 `--timeout 8m` 可能中途超时取消**（--wait 卡）——不加 `--wait`，helm 会后台继续，轮询 pods 即可。
+链路：**3FS 组件(reporter) → monitor_collector(:10000) → ClickHouse(:9000) → 3fs-exporter(:9230) → Prometheus → 告警/看板**
 
-## 部署
-
-```bash
-# 前提：monitoring ns、本地有 chart tarball（见下）
-kubectl create ns monitoring
-helm upgrade --install kps ./kube-prometheus-stack-66.0.0.tgz -n monitoring \
-  -f kube-prometheus-stack-values.yaml
-```
-
-chart tarball 从有网机器获取：
-```bash
-helm pull kube-prometheus-stack --version 66.0.0 --repo https://prometheus-community.github.io/helm-charts
-# 或 curl 直链 613KB(含依赖) → scp 到 157
-```
-
-## 访问
-
-- Prometheus：`kubectl -n monitoring port-forward svc/kps-kube-prometheus-stack-prometheus 9090`
-- Grafana：`kubectl -n monitoring port-forward svc/kps-grafana 3000` → admin / `opic-monitoring`
-- Alertmanager：`kubectl -n monitoring port-forward svc/kps-kube-prometheus-stack-alertmanager 9093`
-
-## 验证（2026-11-18 实测）
-
-```bash
-kubectl -n monitoring get pods        # 全 Running
-kubectl -n monitoring get prometheus  # READY=1 RECONCILED=True
-# targets：20 active / 20 up
-kubectl -n monitoring exec prometheus-kps-...-0 -c prometheus -- \
-  wget -qO- 'http://127.0.0.1:9090/api/v1/targets'
-# 指标实测：
-#   apiserver_request_total → 258 series
-#   node_cpu_seconds_total → 96 series（3 节点）
-#   etcd_server_has_leader / kubelet_running_pods 均正常
-```
-
-## 已知限制 / 下一轮
-
-- [x] **3FS 应用指标（ClickHouse 栈，2026-11-18 已部署+验证）**：见下文；
-- [ ] 告警通知：Alertmanager 只有 default receiver，未接 Slack/钉钉/邮件；
-- [ ] Grafana 未持久化（reinstall 会丢看板）；
-- [ ] Loki 日志采集未装（§8.4 手册提到）；
-- [ ] 上游 3FS 官方监控栈的 Grafana 看板导入（ClickHouse datasource + counters/distributions 图表）。
-
-## 3FS 应用指标（ClickHouse 栈）
-
-3FS 官方监控链路：**组件(reporter) → monitor_collector(TCP:10000) → ClickHouse(9000)**。
-
-### 组件（assets: `manifests/monitor/`）
-
-| 组件 | 说明 |
-|---|---|
-| `clickhouse` StatefulSet | ClickHouse 24.8，ns `monitor`，local-path PVC 20Gi，密码 `3fs-monitor`（env `CLICKHOUSE_PASSWORD`） |
-| `clickhouse-init-schema` Job | 幂等建 `3fs.counters` / `3fs.distributions` 表（ConfigMap `3fs-monitor-sql`） |
-| `monitor-collector` Deployment | 3FS 自带 `monitor_collector_main` 镜像 `3fs-monitor-collector:oe-487d710`，reporter 指向 CH 9000 |
-| `monitor-collector` Service | **固定 ClusterIP `10.96.228.96:10000`**（组件用 IP 而非 DNS，因 3FS Address 只解析 IP） |
-
-### chart 开关
+### chart 开关（线上 `/opt/opic/3fs/chart`）
 
 ```yaml
-# values.yaml
 monitor:
-  enabled: true                # 组件 reporter: log → monitor_collector
-  collectorAddress: "10.96.228.96:10000"   # 必须 IP:port（3FS Address 不支持域名）
+  enabled: true                             # 组件 reporter: log → monitor_collector
+  collectorAddress: "10.96.228.96:10000"    # 必须 IP:port（3FS Address 不解析 DNS）
 ```
 
 ```bash
-helm upgrade 3fs deploy/opic-k8s/chart -n 3fs \
-  --set monitor.enabled=true \
-  --set monitor.collectorAddress=10.96.228.96:10000 \
-  --server-side=false          # 绕开 admin-cli 裸 Pod 的 SSA 冲突
+cd /opt/opic/3fs/chart && grep imageTag values.yaml   # 先确认不是模板值 src-ab363af
+helm upgrade 3fs . -n 3fs --set monitor.enabled=true --server-side=false --timeout 10m
 kubectl -n 3fs rollout restart sts/mgmtd-3fs meta-3fs storage-3fs
 kubectl -n 3fs rollout restart ds/fuse-3fs
+# 生效判据（mgmtd config 里必须是 monitor_collector）
+kubectl -n 3fs exec mgmtd-3fs-1 -- grep -E "type =|remote_ip" /etc/mgmtd/mgmtd_main.toml
 ```
 
-### 验证（2026-11-18 实测）
+> ⚠️ 线上 chart 模板必须含 `monitor.enabled` 渲染。仓库改了模板要先 `scp` 同步到 `/opt/opic/3fs/chart/templates/`，否则 `--set` 静默无效、组件 reporter 停在 `log`、CH 断流（踩坑见 handbook 缺口 7/8）。
+
+### 指标（`opic_3fs_*`）
+
+| 指标 | 含义 |
+|---|---|
+| `opic_3fs_nodes_up` | 在线 storage 节点数（期望 3） |
+| `opic_3fs_targets_healthy{node}` | 各节点 SERVING+UPTODATE target 数（期望 64） |
+| `opic_3fs_disk_usage_ratio{node}` | 数据盘使用率 0..1 |
+| `opic_3fs_exporter_last_error` | exporter 最近一次 CH 查询错误计数（期望 0） |
+
+### 告警规则（`3fs-field.rules`，4 条）
+
+| 告警 | 条件 | 级别 |
+|---|---|---|
+| `3FSStorageDown` | `opic_3fs_nodes_up < 3` 持续 2m | critical |
+| `3FSDiskWatermark` | `opic_3fs_disk_usage_ratio > 0.85` 持续 10m | warning |
+| `3FSDiskCritical` | `opic_3fs_disk_usage_ratio > 0.95` 持续 5m | critical |
+| `3FSTargetsDegraded` | `opic_3fs_targets_healthy < 64` 持续 5m | warning |
+
+## 四、Grafana
+
+### 持久化
+
+STS + local-path PVC：`kubectl -n monitoring get sts kps-grafana`、`get pvc storage-kps-grafana-0`（20Gi Bound）。
+看板/数据源/用户都落在 PVC，helm reinstall 不丢。
+
+### 数据源
+
+| 名称 | 类型 | 备注 |
+|---|---|---|
+| `Prometheus` | prometheus（默认） | 集群内 svc |
+| `ClickHouse-3FS` | grafana-clickhouse-datasource v4.23.5 | 经 `GF_INSTALL_PLUGINS` + 代理 env 安装；health=OK |
+| `Loki` | loki | `http://loki.monitor.svc.cluster.local:3100` |
+
+### 看板 `OPIC 3FS 集群总览`（uid `opic-3fs-overview`）
+
+10 个面板：节点在线数、target 健康数/占比、数据盘使用率、MgmtdService op.total、meta_client p99（ClickHouse），
+以及 Loki 日志行：**日志速率（按 pod）**、**3FS 错误日志**、**监控组件错误日志**。
+
+仓库导出：`dashboards/opic-3fs-overview.json`（导入时按需改 uid）。
 
 ```bash
-CH="kubectl -n monitor exec clickhouse-0 -- clickhouse-client --host 127.0.0.1 --user default --password 3fs-monitor"
-$CH --query "SELECT count() FROM 3fs.counters"        # 664 行（~90s 内）
-$CH --query "SELECT count() FROM 3fs.distributions"   # 232 行
-$CH --query "SELECT DISTINCT host FROM 3fs.counters"  # mgmtd×2/meta×3/storage×3/fuse×3 全上报
-$CH --query "SELECT metricName,host,val FROM 3fs.counters ORDER BY TIMESTAMP DESC LIMIT 5"
+# 导入/更新
+curl -sk -u admin:opic-monitoring -X POST https://grafana.opic-dev.ccoe.vip/api/dashboards/db \
+  -H 'Content-Type: application/json' \
+  -d "{\"dashboard\": $(cat dashboards/opic-3fs-overview.json), \"overwrite\": true}"
 ```
 
-### 踩坑（记录）
+## 五、Loki 日志
 
-1. **reporter 是数组语义但单数写法**：config 段用 `[[common.monitor.reporters]] type='monitor_collector'` + `[common.monitor.reporters.monitor_collector] remote_ip=...`；
-2. **3FS Address 只认 IPv4:port**：不能用 DNS 名，必须 `10.96.228.96:10000`（→ Service 固定 clusterIP）；
-3. **ClickHouse 默认用户网络限制**：entrypoint 未设 `CLICKHOUSE_PASSWORD` 时 `default` 只允许 localhost → 必须设密码 env；
-4. **helm SSA 冲突**：裸 Pod（admin-cli）被 kubectl 改过 → `--server-side=false`；
-5. **改 config 不触发滚动**：helm upgrade 后需手动 `rollout restart` 让组件重读 reporter。
+- Loki：fs/tsdb 单副本 STS，retention 14d，PVC 30Gi（local-path），`loki.yaml`
+- promtail：DaemonSet 三节点，`runAsUser: 0`，glob `**/*/*.log`，从路径 `regex(source=filename)` 提 namespace/pod
+- 已验证可查 namespace：`3fs`、`monitor`、`monitoring`、`kube-system`、`ingress-nginx`
+
+```logql
+{namespace="3fs"} |~ "(?i)error|fail|panic|fatal"
+sum by (pod) (count_over_time({namespace="3fs"}[1m]))
+```
+
+> 改 promtail ConfigMap 不会自动滚动 DS，需 `kubectl -n monitor rollout restart ds promtail`。
+
+## 六、告警通知（待凭据）
+
+Alertmanager 路由结构已就绪：`group_by: [namespace, alertname]`，`null` receiver 吞 Watchdog 心跳，
+`config.receivers` 里预留了钉钉/邮件模板。**只差凭据**：
+
+| 渠道 | 需要提供 |
+|---|---|
+| 钉钉 | 群机器人 webhook + 加签 secret |
+| Slack | Incoming webhook URL + channel |
+| 邮件 | SMTP 地址/端口/账号授权码 + 收件人 |
+
+拿到后写入 `/tmp/kps/kube-prometheus-stack/cluster-mon-values.yaml` 的 `alertmanager.config`，
+`helm upgrade kps ... --server-side=false`，并用 `amtool` 或临时把 `group_wait` 调小触发测试告警验证送达。
+
+## 七、部署 / 排障要点
+
+1. **镜像源**：`quay.io` 直连可达；`registry.k8s.io` 偶发抖断重试即可；`docker.io` 走节点 containerd `hosts.toml` 的镜像站。157 的 docker 不能直拉大镜像 → chart 在有网机器 `helm pull` 后 scp。
+2. **admission webhook** 不能关（operator deployment 挂 `tls-secret`）。
+3. **node-exporter 端口 19100**（避开宿主机已有 9100）。
+4. **helm 不加 `--wait`**（8m 超时会取消，后台仍在继续）。
+5. **SSA 冲突**：对 `kps` 和 `3fs` 都要 `--server-side=false`（admin-cli 裸 Pod）。
+6. **ClickHouse 默认用户**：不设 `CLICKHOUSE_PASSWORD` 时只允许 localhost → 必须设。
+7. **3FS Address 只认 IPv4:port**：monitor-collector 用固定 ClusterIP。
+8. **ServiceMonitor 必须在 `monitoring` ns** 才能被 k8s SD 发现（3fs-exporter 部署在 monitoring）。
+9. **Prometheus 指标名不能数字开头** → 统一 `opic_3fs_*`；不要输出裸秒级 timestamp（会被当 ms 丢弃）。
+10. **Alertmanager 必须有 `null` receiver** 吞 Watchdog，否则 STS 永不创建。
+11. 域名排障先分清 **80（Harbor nginx）** 与 **443（traefik）**，见 `harbor-entry/README.md`。
+
+## 八、验证命令（全量）
+
+```bash
+A="opic:opic-monitoring"
+# 域名（真实 DNS）
+curl -skL --location-trusted -u $A -o /dev/null -w '%{http_code} %{url_effective}\n' \
+  http://prometheus.opic-dev.ccoe.vip/            # 200 .../graph
+# 指标
+curl -sk -u $A https://3fs-exporter.opic-dev.ccoe.vip/metrics | grep -E '^opic_3fs_(nodes_up|exporter_last_error)'
+# 告警状态
+curl -sk -u $A https://prometheus.opic-dev.ccoe.vip/api/v1/rules \
+  | python3 -c 'import json,sys;[print(r["name"],r["state"]) for g in json.load(sys.stdin)["data"]["groups"] if "3fs" in g["name"] for r in g["rules"]]'
+# ClickHouse 流入
+kubectl -n monitor exec clickhouse-0 -- clickhouse-client -h 127.0.0.1 -u default --password 3fs-monitor \
+  --query "SELECT max(TIMESTAMP), count() FROM 3fs.counters WHERE TIMESTAMP > now()-120"
+# 3FS 本体
+kubectl -n 3fs get tfsc 3fs -o wide     # Ready 96/48
+```

@@ -1,0 +1,94 @@
+# 钉钉告警桥（prometheus-webhook-dingtalk）
+#
+# 为什么需要桥：Alertmanager 的 webhook payload 不是钉钉格式，加签还需计算
+# timestamp+HMAC-SHA256，无法用 Alertmanager 原生能力完成。
+#
+# 使用前：
+#   1) 把 <TOKEN> 换成群机器人 access_token，<SEC...> 换成加签 secret
+#      （机器人安全设置选"加签"；若选"自定义关键词"，可删掉 secret 行）
+#   2) 镜像推内网并预热（157 用代理拉 docker.1panel.live 再 push）：
+#      docker pull docker.1panel.live/timonwong/prometheus-webhook-dingtalk:v2.1.0
+#      docker tag  ... registry.opic-dev.ccoe.vip:18700/opic/prometheus-webhook-dingtalk:v2.1.0
+#      docker push registry.opic-dev.ccoe.vip:18700/opic/prometheus-webhook-dingtalk:v2.1.0
+#   3) kubectl apply -f dingtalk-bridge.yaml
+#
+# 自测（用桥自带的 /metrics 或健康页）：
+#   kubectl -n monitoring port-forward svc/dingtalk-webhook 8060:8060
+#   curl -s localhost:8060/metrics | head
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dingtalk-webhook-config
+  namespace: monitoring
+data:
+  config.yml: |
+    targets:
+      ops:
+        url: https://oapi.dingtalk.com/robot/send?access_token=<TOKEN>
+        secret: <SECxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx>
+        # 可选：消息模板（默认模板已含告警名/级别/摘要）
+        # message:
+        #   title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dingtalk-webhook
+  namespace: monitoring
+  labels:
+    app: dingtalk-webhook
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dingtalk-webhook
+  template:
+    metadata:
+      labels:
+        app: dingtalk-webhook
+    spec:
+      containers:
+      - name: dingtalk-webhook
+        image: registry.opic-dev.ccoe.vip:18700/opic/prometheus-webhook-dingtalk:v2.1.0
+        imagePullPolicy: IfNotPresent
+        args:
+        - --config.file=/etc/dwb/config.yml
+        - --web.listen-address=:8060
+        ports:
+        - name: http
+          containerPort: 8060
+        readinessProbe:
+          httpGet:
+            path: /metrics
+            port: http
+          initialDelaySeconds: 3
+          periodSeconds: 10
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+        volumeMounts:
+        - name: config
+          mountPath: /etc/dwb
+          readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: dingtalk-webhook-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dingtalk-webhook
+  namespace: monitoring
+spec:
+  selector:
+    app: dingtalk-webhook
+  ports:
+  - name: http
+    port: 8060
+    targetPort: http
