@@ -941,7 +941,7 @@ df -h /mnt/3fs                                <span class="c"># 容量水位</sp
   <tr><td>init Job 缺失 / 想重跑</td><td>post-install hook 不随 upgrade 重跑</td><td><code>helm template -s templates/init-job.yaml -n 3fs | kubectl apply -n 3fs -f -</code></td></tr>
   <tr><td>FDB pod <code>FailedMount fdb-meta-3fs-config</code></td><td>operator 先建空 CM 再填 cluster-file</td><td>等自愈；确认 CR <code>RECONCILED</code></td></tr>
   <tr><td>节点拉镜像 x509</td><td>certs.d 未配/目录名错</td><td><a href="#s2-5">§2.5</a>，<code>crictl pull</code> 验证</td></tr>
-  <tr><td>监控域名浏览器打开跳 Harbor / 报 404（时好时坏）</td><td>DNS 轮询 157/158/159；浏览器默认 80，三台的 80 都是 Harbor nginx（<code>308 → :18700</code>），不是 traefik</td><td><b>三台</b>都配：traefik 443 路由 + Harbor nginx 80 的 <code>301 → https://$host</code>（<a href="#s9">踩坑 25</a>，<code>deploy/opic-k8s/monitoring/{traefik,harbor-entry}/</code>）</td></tr>
+  <tr><td>监控域名浏览器打开跳 Harbor / 报 404（时好时坏，或改完仍有个别域名跳）</td><td>DNS 轮询 157/158/159；浏览器默认 80，三台的 80 都是 Harbor nginx（<code>308 → :18700</code>），不是 traefik</td><td><b>三台</b>都配：traefik 443 路由 + Harbor nginx 80 的 <code>301 → https://$host</code>（<a href="#s9">踩坑 25</a>，<code>deploy/opic-k8s/monitoring/{traefik,harbor-entry}/</code>）</td></tr>
 </table>
 
 <h3 id="s8-3">8.3 扩容</h3>
@@ -990,7 +990,7 @@ df -h /mnt/3fs                                <span class="c"># 容量水位</sp
   <tr><td>22</td><td>fuse <code>invalid address: {}</code></td><td>上游 Address 只认数字 IPv4</td><td>cherry-pick fork NamedAddress（<a href="#s3-8">§3.8</a>）</td></tr>
   <tr><td>23</td><td>helm upgrade 后组件变回旧版本镜像（ReleaseVersion 尾缀回退）</td><td>用了仓库 chart（values <code>imageTag</code> 为模板值）而非线上权威 chart</td><td>必须 <code>helm upgrade /opt/opic/3fs/chart</code>；升级前 <code>grep imageTag</code> 确认目标 tag</td></tr>
   <tr><td>24</td><td>fuse 新 pod <code>CreateContainerError: transport endpoint is not connected</code></td><td>旧 fuse 死挂载残留（踩坑 9 变体：pod 未起时挂载点已死）</td><td>节点 <code>umount -l /mnt/3fs; fusermount -uz /mnt/3fs</code> 后删 pod 重建</td></tr>
-  <tr><td>25</td><td>配好域名后浏览器访问监控服务"全部跳 Harbor / 报 404"</td><td><code>*.opic-dev.ccoe.vip</code> 由 DNS <b>轮询解析到 157/158/159</b>（Harbor HA 三节点），浏览器默认走 <b>80</b>，而三台的 80 都是 <b>Harbor nginx</b>（无条件 <code>308 https://$host:18700</code>），不是 traefik；只配一台或只配 443 时 <code>curl https://host</code> 仍全部通过，问题被掩盖（症状"时好时坏"）</td><td><b>三台</b>都做：① <code>/etc/traefik/dynamic/opic-monitoring.yml</code>（443 路由）；② Harbor nginx <code>conf.d/*.server.conf</code>（80 上 6 域名 <code>301 → https://$host</code>，同文件用 <code>map</code> 复刻其余 host 的 <code>308 → :18700</code>；该 include 先于 Harbor 的 8080 块，会成为默认 server）。见 <code>deploy/opic-k8s/monitoring/{traefik,harbor-entry}/</code></td></tr>
+  <tr><td>25</td><td>配好域名后浏览器访问监控服务"全部跳 Harbor / 报 404"</td><td><code>*.opic-dev.ccoe.vip</code> 由 DNS <b>轮询解析到 157/158/159</b>（Harbor HA 三节点），浏览器默认走 <b>80</b>，而三台的 80 都是 <b>Harbor nginx</b>（无条件 <code>308 https://$host:18700</code>），不是 traefik；只配一台或只配 443 时 <code>curl https://host</code> 仍全部通过，问题被掩盖（症状"时好时坏"）</td><td><b>三台</b>都做：① <code>/etc/traefik/dynamic/opic-monitoring.yml</code>（443 路由）；② Harbor nginx <code>conf.d/*.server.conf</code>（80 上 6 域名 <code>301 → https://$host</code>，同文件用 <code>map</code> 复刻其余 host 的 <code>308 → :18700</code>）；③ <b>8443（宿主 18700）也 301 回 443</b>——浏览器会长期缓存修复前的 <code>308 → :18700</code>，Harbor 用的又是通配证书，命中后无任何告警（"改完还跳 Harbor"）；由于 include 先于 Harbor 的 8080/8443 块，须把 Harbor 8443 改为 <code>listen 8443 ssl default_server;</code>。一键：<code>harbor-entry/apply.sh</code>（幂等）</td></tr>
 </table>
 </section>
 

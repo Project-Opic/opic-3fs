@@ -15,3 +15,6 @@ compile_commands.json
 *~
 __pycache__
 /target
+
+# 本地凭据清单（含明文口令，不入库）
+docs/opic-k8s/access-inventory.local.md

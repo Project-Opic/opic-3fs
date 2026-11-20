@@ -39,6 +39,39 @@ server 块会成为 :8080 的**默认 server**。为了不改变 Harbor 对其�
 | 6 个监控域名 | `301 https://$host/` → traefik :443（通配证书）→ 集群 ingress-nginx |
 | 其它（registry / 未知域名 / IP） | `308 https://$host:18700$request_uri`（**与改动前完全一致**） |
 
+## 18700（Harbor HTTPS）上的兜底：为什么"修好了还跳 Harbor"
+
+浏览器会**长期缓存 308 永久重定向**。修复前 Harbor 对 80 的回答是
+`308 https://$host:18700`，一旦被缓存，之后无论服务端 80 怎么改，
+浏览器都直接去 `https://<host>:18700`（Harbor 8443，用的也是通配证书，所以**没有任何告警**）——
+表现就是"这几个域名怎么还是跳 Harbor"。
+
+兜底做法：在 Harbor 8443 上同样把这 6 个域名 301 回 `https://$host`（443），
+这样即使客户端缓存的是旧 308，落到 18700 也会被纠正。
+
+实现要点（⚠️ 必须配合，否则会改坏 Harbor 默认行为）：
+
+- `conf.d/*.server.conf` 被 include 在 Harbor 自己的 `listen 8443 ssl` **之前**，
+  所以新增的 8443 块会成为 8443 的默认 server；
+- 因此要把 Harbor 自己的块改成 `listen 8443 ssl default_server;`（**一个词**），
+  才能让 registry 域名 / 用 IP 访问 Harbor 仍走 Harbor。
+  该改动由 `apply.sh` 自动完成（幂等，已存在则跳过）；
+- 新块复用 Harbor 通配证书 `/etc/cert/server.crt|key`，并下发 HSTS。
+
+> Harbor 升级/重装可能重写 `nginx.conf`（丢掉 `default_server`）。升级后重跑
+> `./apply.sh` 即可恢复；`conf.d/` 下的文件本身不会丢。
+
+验证：
+
+```bash
+for n in 157 158 159; do
+  curl -sk -o /dev/null -w "$n loki:18700 -> %{http_code} %{redirect_url}\n" \
+    --resolve loki.opic-dev.ccoe.vip:18700:10.26.8.$n https://loki.opic-dev.ccoe.vip:18700/
+  curl -sk -o /dev/null -w "$n registry:18700 -> %{http_code}\n" \
+    --resolve registry.opic-dev.ccoe.vip:18700:10.26.8.$n https://registry.opic-dev.ccoe.vip:18700/
+done
+```
+
 ## 落地位置（bind mount，容器重建不丢）
 
 三台节点路径相同：
@@ -49,13 +82,22 @@ server 块会成为 :8080 的**默认 server**。为了不改变 Harbor 对其�
 
 ## 应用 / 回滚
 
+推荐用脚本（自动备份 nginx.conf、打 `default_server`、热加载、逐台验证）：
+
+```bash
+./apply.sh            # 157 158 159 全量
+./apply.sh 157        # 单台（不建议）
+```
+
+手工等价操作：
+
 ```bash
 D=/opt/opic/ha-stack/harbor-installer/harbor/common/config/nginx/conf.d
 for n in 157 158 159; do
   scp opic-monitoring.server.conf root@10.26.8.$n:$D/
   ssh root@10.26.8.$n 'docker exec nginx nginx -t && docker exec nginx nginx -s reload'
 done
-# 回滚（三台）
+# 回滚（三台）：删文件 + 还原 nginx.conf（备份在 /opt/opic/backup/nginx.conf.*）
 for n in 157 158 159; do
   ssh root@10.26.8.$n "rm $D/opic-monitoring.server.conf && docker exec nginx nginx -s reload"
 done
