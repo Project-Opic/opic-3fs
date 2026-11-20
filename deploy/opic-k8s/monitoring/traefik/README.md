@@ -40,6 +40,17 @@
 - 后端 6 域名 → 同一 `mn-ingress` 服务（3 节点轮询）+ healthCheck /healthz（ingress-nginx 探活）
 - **passHostHeader: true** 关键：集群 ingress 按 Host 路由，必须保留原始 Host
 
+## TLS 证书
+
+`/etc/traefik/tls/tls.pem` 的签发者是**内部 CA**「OPIC Platform CA (opic-dev.ccoe.vip)」，
+SAN 覆盖 `*.opic-dev.ccoe.vip` + 157/158/159 三个 IP，有效期到 2036-11-12。
+浏览器只有在信任该 CA 时才不告警（Harbor 用的是同一套 CA）。
+未信任时提示 `unable to get local issuer certificate`，点"继续访问"即可；
+或导入本目录的 `ca.crt`（从 157 `/etc/traefik/tls/ca.crt` 取回）：
+
+- macOS：`sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.crt`
+- Windows：双击 → 安装证书 → 受信任的根证书颁发机构
+
 ## 认证（集群 ingress 层）
 
 - prometheus/alertmanager/clickhouse/loki/3fs-exporter：Basic Auth `opic`/`opic-monitoring`
