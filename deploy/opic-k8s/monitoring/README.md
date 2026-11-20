@@ -16,7 +16,7 @@
 | `alertmanager.opic-dev.ccoe.vip` | Alertmanager 0.27 | Basic Auth | 告警静默/查看 |
 | `clickhouse.opic-dev.ccoe.vip` | ClickHouse HTTP 8123 | Basic Auth | `/ping` → `Ok.` |
 | `loki.opic-dev.ccoe.vip` | Loki 3.4.2 | Basic Auth | `/` → 302 `/ready`（无 Web UI） |
-| `3fs-exporter.opic-dev.ccoe.vip` | 3fs-exporter `:9230` | Basic Auth | 仅 `/metrics`（根 404 正常） |
+| `3fs-exporter.opic-dev.ccoe.vip` | 3fs-exporter `:9230` | Basic Auth | `/` 落地页（节点数/target 健康/采集状态）、`/healthz`、`/metrics` |
 
 Basic Auth 账号：**`opic` / `opic-monitoring`**（secret `ingress-basic-auth`，ns `monitoring` 与 `monitor` 各一份）。
 
@@ -47,7 +47,7 @@ Basic Auth 账号：**`opic` / `opic-monitoring`**（secret `ingress-basic-auth`
 | Grafana | `grafana/grafana 11.3.0` | **STS `kps-grafana-0` + PVC 20Gi（local-path）**，插件 `grafana-clickhouse-datasource v4.23.5` |
 | kube-state-metrics | `kube-state-metrics:v2.13.0` | 集群对象状态 |
 | node-exporter | `node-exporter:v1.8.2` | **端口 19100**（master-01 已有 9100） |
-| 3fs-exporter | `registry.opic-dev.ccoe.vip:18700/opic/3fs-exporter:v0.1.5` | 查 CH 转 Prometheus 指标，ns `monitoring` |
+| 3fs-exporter | `registry.opic-dev.ccoe.vip:18700/opic/3fs-exporter:v0.1.6` | 查 CH 转 Prometheus 指标，ns `monitoring` |
 | ClickHouse | `clickhouse:24.8` | ns `monitor`，PVC 20Gi，`default` / `3fs-monitor` |
 | monitor-collector | `3fs-monitor-collector:oe-487d710` | 3FS reporter 汇聚，固定 ClusterIP `10.96.228.96:10000` |
 | Loki | `loki:3.4.2` | ns `monitor`，单副本 STS，fs/tsdb，14d，PVC 30Gi |
@@ -172,6 +172,8 @@ A="opic:opic-monitoring"
 curl -skL --location-trusted -u $A -o /dev/null -w '%{http_code} %{url_effective}\n' \
   http://prometheus.opic-dev.ccoe.vip/            # 200 .../graph
 # 指标
+curl -sk -u $A https://3fs-exporter.opic-dev.ccoe.vip/ | head -20          # 落地页（200 text/html）
+curl -sk -u $A https://3fs-exporter.opic-dev.ccoe.vip/healthz             # ok / degraded
 curl -sk -u $A https://3fs-exporter.opic-dev.ccoe.vip/metrics | grep -E '^opic_3fs_(nodes_up|exporter_last_error)'
 # 告警状态
 curl -sk -u $A https://prometheus.opic-dev.ccoe.vip/api/v1/rules \

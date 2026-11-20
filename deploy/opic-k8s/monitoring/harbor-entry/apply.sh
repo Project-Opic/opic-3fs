@@ -32,7 +32,7 @@ for n in "${NODES[@]}"; do
     docker exec nginx nginx -t 2>&1 | tail -2
     docker exec nginx nginx -s reload 2>&1 | tail -1
     sleep 1
-    for h in loki alertmanager registry; do
+    for h in loki alertmanager git auth casdoor kv vibe registry; do
       printf "  %-34s " "$h:18700"
       curl -sk -m 8 -o /dev/null -w "HTTP %{http_code} -> %{redirect_url}\n" "https://$h.opic-dev.ccoe.vip:18700/"
     done
@@ -41,4 +41,4 @@ done
 
 echo
 echo "完成。全量验证（真实 DNS）："
-echo '  curl -skI -H "Host: loki.opic-dev.ccoe.vip" https://10.26.8.157:18700/ | head -3   # 期望 301 -> https://loki.../'
+echo '  curl -skI -H "Host: loki.opic-dev.ccoe.vip" https://10.26.8.157:18700/ | head -3   # 期望 308 -> https://loki.../'
