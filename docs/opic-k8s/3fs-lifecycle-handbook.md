@@ -804,7 +804,7 @@ df -h /mnt/3fs                                # 容量水位
 | 22 | fuse `invalid address: {}` | 上游 Address 只认数字 IPv4 | cherry-pick fork NamedAddress（§3.8） |
 | 23 | helm upgrade 后组件变回旧版本镜像（ReleaseVersion 尾缀回退） | 用了仓库 chart（values `imageTag` 为模板值）而非线上权威 chart | 必须 `helm upgrade /opt/opic/3fs/chart`；升级前 `grep imageTag` 确认目标 tag |
 | 24 | fuse 新 pod CreateContainerError `transport endpoint is not connected` | 旧 fuse 死挂载残留（踩坑 9 变体：pod 未起时挂载点已死） | 节点 `umount -l /mnt/3fs; fusermount -uz /mnt/3fs` 后删 pod 重建 |
-| 25 | 配好域名后浏览器访问监控服务"全部跳 Harbor / 报 404" | `*.opic-dev.ccoe.vip` 解析到 157，浏览器默认走 **80**，而 157:80 是 **Harbor nginx**（无条件 `308 https://$host:18700`），不是 traefik；只配 443 时 `curl https://host` 仍全部通过，问题被掩盖 | 在 Harbor nginx `conf.d/*.server.conf` 加 server 块：6 个监控域名 `301 → https://$host`（443 traefik），并在同文件用 `map` 复刻其余 host 的 `308 → :18700`（注意该 include 先于 Harbor 的 8080 块，会成为默认 server）。详见 `deploy/opic-k8s/monitoring/harbor-entry/` |
+| 25 | 配好域名后浏览器访问监控服务"全部跳 Harbor / 报 404"（且**时好时坏**） | `*.opic-dev.ccoe.vip` 由 DNS **轮询解析到 157/158/159**（Harbor HA 三节点），浏览器默认走 **80**，而三台的 80 都是 **Harbor nginx**（无条件 `308 https://$host:18700`），不是 traefik；只配一台或只配 443 时 `curl https://host` 仍全部通过，问题被掩盖 | **三台**都做：① `/etc/traefik/dynamic/opic-monitoring.yml`（443 路由）；② Harbor nginx `conf.d/*.server.conf`（80 上把 6 域名 `301 → https://$host`，同文件用 `map` 复刻其余 host 的 `308 → :18700`；该 include 先于 Harbor 的 8080 块，会成为默认 server）。详见 `deploy/opic-k8s/monitoring/{traefik,harbor-entry}/` |
 
 ---
 

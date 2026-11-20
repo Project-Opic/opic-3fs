@@ -27,6 +27,15 @@ http:
       entryPoints: [websecure]
       service: mn-ingress
       tls: {}
+    # Loki 无 Web UI，根路径在后端是 404；在边缘把 / 引到 /ready，
+    # 让"打开域名"能看到存活信号，而不是误判为故障。
+    m-loki-root:
+      rule: "Host(`loki.opic-dev.ccoe.vip`) && Path(`/`)"
+      entryPoints: [websecure]
+      priority: 100
+      middlewares: [loki-root-to-ready]
+      service: mn-ingress
+      tls: {}
     m-3fs-exporter:
       rule: "Host(`3fs-exporter.opic-dev.ccoe.vip`)"
       entryPoints: [websecure]
@@ -44,3 +53,9 @@ http:
           path: /healthz
           interval: 15s
           timeout: 5s
+  middlewares:
+    loki-root-to-ready:
+      redirectRegex:
+        regex: "^https://loki\\.opic-dev\\.ccoe\\.vip/$"
+        replacement: "https://loki.opic-dev.ccoe.vip/ready"
+        permanent: false

@@ -23,14 +23,20 @@
 
 ## 为什么整域名入口在 157
 
-`*.opic-dev.ccoe.vip` 统一解析到 10.26.8.157（公共入口机，Harbor/redis 等也在这）。
+`*.opic-dev.ccoe.vip` 由 DNS **轮询解析到 10.26.8.157 / .158 / .159**（Harbor HA 三节点，
+每台都跑着 traefik:443 + Harbor nginx:80）。
+
+> ⚠️ **三台都要放本路由文件**。只配一台时，DNS 轮询会让一部分请求落到没配的节点，
+> 表现为"有时正常、有时跳 Harbor"。
 集群节点 IP（10.0.0.x）仅内网可达，301/30268 是 ingress-nginx NodePort（80 映射 30268）。
 域名 → 157:443 → traefik → node:30268 才是浏览器可达路径。
 
 ## 路由文件
 
 - 位置：`/etc/traefik/dynamic/opic-monitoring.yml`（traefik file provider watch 热加载）
-- 本目录为归档副本（改后同步 157）
+- 本目录为归档副本（改后同步 **157 / 158 / 159**）
+- 另含 `m-loki-root` 路由 + `loki-root-to-ready` 中间件：Loki 无 Web UI，
+  把 `https://loki.../` 302 到 `/ready`，避免根路径 404 被误判为故障
 - 后端 6 域名 → 同一 `mn-ingress` 服务（3 节点轮询）+ healthCheck /healthz（ingress-nginx 探活）
 - **passHostHeader: true** 关键：集群 ingress 按 Host 路由，必须保留原始 Host
 

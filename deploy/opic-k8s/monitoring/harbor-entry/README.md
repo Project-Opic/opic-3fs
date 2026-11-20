@@ -2,9 +2,12 @@
 
 ## 为什么需要改 Harbor 的 nginx
 
-`*.opic-dev.ccoe.vip` 统一解析到 **10.26.8.157**，浏览器默认用 **http(80)** 打开域名。
-而 157 的 80 端口不是 traefik，是 **Harbor 自带的 nginx 容器**
-（`docker: 0.0.0.0:80 -> 8080`，18700 -> 8443）。
+`*.opic-dev.ccoe.vip` 由 DNS **轮询解析到 157 / 158 / 159 三台**（Harbor HA 三节点），
+浏览器默认用 **http(80)** 打开域名。而这三台的 80 端口都不是 traefik，是
+**Harbor 自带的 nginx 容器**（`docker: 0.0.0.0:80 -> 8080`，18700 -> 8443）。
+
+> ⚠️ **三台都要配**。只改 157 时，命中 158/159 的请求会照旧跳 Harbor，
+> 表现为"有时正常、有时跳 Harbor"（DNS 轮询）。
 
 Harbor 的 8080 server 块是无条件的：
 
@@ -38,19 +41,24 @@ server 块会成为 :8080 的**默认 server**。为了不改变 Harbor 对其�
 
 ## 落地位置（bind mount，容器重建不丢）
 
+三台节点路径相同：
+
 - 宿主：`/opt/opic/ha-stack/harbor-installer/harbor/common/config/nginx/conf.d/opic-monitoring.server.conf`
 - 容器内：`/etc/nginx/conf.d/opic-monitoring.server.conf`（宿主目录 → `/etc/nginx` 为 bind mount）
-- 本目录为该文件的归档副本
+- 本目录为该文件的归档副本（**157 / 158 / 159 都要放**）
 
 ## 应用 / 回滚
 
 ```bash
 D=/opt/opic/ha-stack/harbor-installer/harbor/common/config/nginx/conf.d
-# 应用
-scp opic-monitoring.server.conf root@10.26.8.157:$D/
-ssh root@10.26.8.157 'docker exec nginx nginx -t && docker exec nginx nginx -s reload'
-# 回滚
-ssh root@10.26.8.157 "rm $D/opic-monitoring.server.conf && docker exec nginx nginx -s reload"
+for n in 157 158 159; do
+  scp opic-monitoring.server.conf root@10.26.8.$n:$D/
+  ssh root@10.26.8.$n 'docker exec nginx nginx -t && docker exec nginx nginx -s reload'
+done
+# 回滚（三台）
+for n in 157 158 159; do
+  ssh root@10.26.8.$n "rm $D/opic-monitoring.server.conf && docker exec nginx nginx -s reload"
+done
 ```
 
 `nginx -t` 会有 `conflicting server name "" on 0.0.0.0:8080, ignored` 的 warning：
@@ -73,14 +81,15 @@ curl -sL --location-trusted -k -u opic:opic-monitoring \
 # 200 https://prometheus.opic-dev.ccoe.vip/graph
 ```
 
-实测结果：grafana `200 /login`、prometheus `200 /graph`、alertmanager `200`、
-clickhouse `200 Ok.`、3fs-exporter `/metrics` `200`（`opic_3fs_nodes_up 3`）、
-loki `/ready` `ready`；Harbor `/v2/` 401 挑战、`systeminfo` 200，未受影响。
+实测结果（2026-11-20，三节点逐一 + 真实 DNS 轮询多轮）：
+grafana `200 /login`、prometheus `200 /graph`、alertmanager `200`、clickhouse `200 Ok.`、
+3fs-exporter `/metrics` `200`（`opic_3fs_nodes_up 3`）、loki `/` → `302 /ready` → `ready`；
+Harbor `/v2/` 401 挑战、`systeminfo` 200，未受影响。
 
 ## 注意
 
-- **Loki / 3fs-exporter 根路径是 404/空，属正常**：它们是 API 端点。
-  Loki 看日志请走 Grafana（数据源 `Loki`），或访问 `/ready`、`/loki/api/v1/*`；
-  exporter 请访问 `/metrics`。
+- **3fs-exporter 根路径是 404，属正常**：它只有 `/metrics`（Prometheus 抓取端点）。
+  Loki 根路径已在 traefik 层 302 到 `/ready`（见 `../traefik/`），
+  看日志请走 Grafana（数据源 `Loki`），或访问 `/loki/api/v1/*`。
 - 不要用 `https://<域名>:18700` 访问监控服务——18700 是 Harbor 的 HTTPS 端口。
 - 常规访问请用 `https://<域名>`（443，traefik，通配证书），或 `http://<域名>`（80，本条规则会 301 过去）。
