@@ -854,6 +854,39 @@ for i, (key, prefix_key) in new_keys_to_process:
 > 这不是本集群的问题，是上游 `mini_3fs_metadata_server` 的成熟度问题，
 > 必须在架构评审里明确：**上生产前要么替换成带持久化+淘汰的实现，要么加容量保护（拒绝而非崩溃）**。
 
+#### T2-元数据补丁：把「崩溃」改成「背压」（**已修复并验证**）
+
+针对上一节发现的缺陷，做了最小补丁，并验证补丁前后行为确有差异。
+
+**补丁只改 `RankMetadata` 内部，对外 HTTP 接口与客户端调用方式完全不变**：
+
+| 缺陷 | 上游行为 | 补丁后行为 |
+|---|---|---|
+| 页打满 + dict 空时 `popitem()` | `KeyError` → **HTTP 500** | 返回 `(False, -1)`，调用方可退避重试 |
+| `reserve` 后未 `confirm` | 页永久占用，最终打满再次崩溃 | 新增 `pending` + TTL（默认 30 s）自动回收 |
+| `delete_keys` 删未确认的 key | 页不释放 | 一并释放 |
+
+> 为什么选「返回 -1」而不是抛 4xx：现有客户端只判断 `idx >= 0`，
+> 返回 -1 天然被识别为「没拿到页」，**不需要改客户端**，是最小侵入的背压信号。
+
+**验证（三层，全部有对照）**：
+
+| 层 | 内容 | 补丁版 | 原版对照 |
+|---|---|---|---|
+| 单元 | 5 场景 24 项断言 | **24/24 PASS** | 场景 A/B 均 `KeyError: 'dictionary is empty'` |
+| 端到端 | 场景 A：打满→删全部→超量 reserve 24 | 8 分配 + 16 个 `-1`，无 500 | HTTP 500 |
+| 端到端 | 场景 B：reserve 不 confirm → 再 reserve | 全部 `-1`（背压），无 500 | HTTP 500 |
+| 持久化 | 写 5 key → 重启 → 校验 | key→page 映射完整恢复 | —— |
+
+**关键点：对照组证明测试有区分力**。同一套单元测试对原版跑会失败（抛 KeyError），
+对补丁版全通过——不是「两边都过」的假阳性。
+
+**产物**：`deploy/opic-k8s/scripts/sglang-patches/`（补丁生成脚本 + 说明 + 用法）。
+
+**仍未做（已写入该目录 README）**：
+1. **没有向上游提 PR**——建议先确认 `(False, -1)` 这个拒绝语义上游是否接受；
+2. `pending` 状态不落盘，重启后按「已泄漏」由 TTL 回收（刻意的取舍）。
+
 #### T2-延迟分位：p50 / p99 / p99.9（**已完成，9/9 用例 0 失败**）
 
 前面的矩阵只给了中位数与吞吐。**KV-cache 的写发生在 prefill 之后、下一轮请求复用显存之前**，
@@ -1172,7 +1205,7 @@ p99 1.47 ms），但**那个未归因的跌点必须先解释**，否则生产�
 | 跨节点（无本地副本）读 | ✅ **1578 MiB/s 中位**，与含本地副本（1481）持平 → T1/T2 无本地命中虚高 |
 | 引擎开销 ≤1× | ✅ 读路径 1.78 GiB/s，与 T1 裸 USRBIO 同量级，封装开销未成为瓶颈 |
 | 尾延迟可约束 | ✅ 读 p99 **2.4 ms**（56 KiB/entries=32）；写 p99/p50 ≈ 1.3–1.9，无长尾爆炸 |
-| 无泄漏 / 命中率误差 ≤1 页 | ✅ **语义 9/9 通过**（映射稳定、删除生效、不误命中）<br>⚠️ 但发现上游 `mini_3fs_metadata_server` 页面打满后 HTTP 500 |
+| 无泄漏 / 命中率误差 ≤1 页 | ✅ **语义 9/9 通过**；上游「打满即 500」缺陷**已打最小补丁并验证**（24/24 + 端到端 + 持久化） |
 
 → **G2 基本通过**：正确性、读性能、封装开销三项已闭环；复用/泄漏口径待补。
 
@@ -1293,7 +1326,7 @@ T_total = T_client_cpu + T_usrbio_submit + T_rdma + T_craq + T_disk
 | R4d | 宿主 alinux3 glibc 2.32 < 所需 2.38 | 宿主上无法直接跑 USRBIO/`hf3fs_py_usrbio` | 确定 | 全部压测必须在 openEuler 容器内；**生产推理镜像基座也必须是 glibc≥2.38**（或静态链接） |
 | R5 | `torch cpp_extension` 运行时编译 | 首次 import 慢/失败 | ~~高~~ **已消除** | 实测：装 `ninja`+`python3-devel` 后首次约 60 s 编过；`TORCH_EXTENSIONS_DIR` 缓存后续秒开 |
 | R6 | 完整 sglang 在纯 CPU 装不上 | T2b 受阻 | ~~中~~ **已消除** | 实测：无需装 sglang 包，直接用上游文件 + 两个模块替身；**真实客户端 64/64 页一致** |
-| R12b | **`mini_3fs_metadata_server` 页面打满后 HTTP 500**（`KeyError: dictionary is empty`） | KV-cache 高频淘汰场景下元数据服务崩溃，请求全部失败 | 确定（已复现） | 上生产前替换为带持久化+淘汰的实现，或加「容量保护：拒绝而非崩溃」；不能直接用上游此文件 |
+| R12b | **`mini_3fs_metadata_server` 页面打满后 HTTP 500**（`KeyError: dictionary is empty`） | KV-cache 高频淘汰场景下元数据服务崩溃，请求全部失败 | 确定（已复现） | **已有最小补丁**（`deploy/opic-k8s/scripts/sglang-patches/`）：改为返回 `-1` 背压 + pending TTL 回收；单元 24/24、端到端与持久化均验证。**上生产仍需**：向上游确认该语义 or 自维护分支 |
 | R6b | **测试客户端之间互相干扰** | 官方 T2a 脚本在并发时返回 `-5 (EIO)`，**误判为缺陷** | 高 | T2a/T2b 必须独占挂载点；脚本启动前检查并拒绝并行（已实测复现） |
 | R7 | `mini_3fs_metadata_server` 单点 | 生产不可用；测出的延迟失真 | 高 | 单独压测并写入结论；不作为生产建议 |
 | R8 | 误改生产 chainTable/stripe | 数据面风险 | 低/高 | 只读命令白名单；`set-layout` 仅测试目录；变更双人复核 |
@@ -1341,6 +1374,8 @@ T0/T1/T2 的全部可执行动作已固化为脚本，机器可重建，不依�
 | `deploy/opic-k8s/scripts/3fs-bench-t2-latency.py` | T2 延迟分位（9 用例 × 150 采样，p50/p99/p99.9） |
 | `deploy/opic-k8s/scripts/3fs-bench-t2-metadata.py` | 元数据语义检查（前缀复用正确性、删除、误命中） |
 | `deploy/opic-k8s/scripts/3fs-bench-t2-metadata-bug.py` | 复现上游「页面打满 → 500」缺陷 |
+| `deploy/opic-k8s/scripts/sglang-patches/` | **上游缺陷的最小补丁**（生成脚本、说明、验证方式） |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-metadata-fix-test.py` | 补丁验证（5 场景 24 项，含原版对照） |
 | `deploy/opic-k8s/scripts/3fs-bench-t3-crossnode.py` | T3 跨节点 vs 本地命中（含 layout 设置与证据链） |
 
 ```bash

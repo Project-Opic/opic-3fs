@@ -17,9 +17,9 @@ FastAPI 转成 500。触发条件（很容易在真实场景出现）：
 含义：**该元数据服务不能作为生产组件**（上游自己也标注了 Todo）。生产必须用
 带持久化与真实淘汰策略的实现，或保证容量不会被打满。
 """
-import json, sys, urllib.request, urllib.error
+import json, os, sys, urllib.request, urllib.error
 
-BASE = "http://127.0.0.1:18000"
+BASE = os.environ.get("META_URL", "http://127.0.0.1:18001")
 RANK = int(__import__("os").environ.get("RANK", "7"))
 NP = int(__import__("os").environ.get("NP", "8"))
 
