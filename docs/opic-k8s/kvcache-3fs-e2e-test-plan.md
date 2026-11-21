@@ -42,6 +42,8 @@
 4. **SGLang 真实客户端在本集群可用**：`Hf3fsUsrBioClient` 对 64 个 56 KiB 的 bf16 KV 页
    做 batch 写 → 读回 → 逐页比对，**64/64 完全一致**。证明「KV 页 → 文件偏移 → 3FS chunk」
    这条数据通路是通的，不是纸面设计。
+5. **`df` 不能用来做容量判断**：清理后文件数已为 0、3FS 自身 `UsedSize` 回到 25.45 GiB，
+   但 `df` 仍报 48.66 GiB used（差 23 GiB）。`df` 取的是底层 SSD 剩余，不是逻辑用量。
 
 ### 0.2 本集群实测基线（2026-11-21，全部为本方案新增采集）
 
@@ -519,6 +521,34 @@ fio --name=soak --filename=/mnt/3fs/bench/prep.dat --rw=randread --bs=4k --size=
 > **结果见上方 T1.3 的实测表**：主体验收通过（6.1%），但有一个 24.1 k 的跌点未归因，
 > 记为 G1 未决项。
 
+#### T1.4 容量口径陷阱（**实测发现，直接影响监控与容量规划**）
+
+清理测试数据后观察到的不一致，必须记录下来：
+
+| 口径 | 数值 | 说明 |
+|---|---|---|
+| `find /mnt/3fs -type f` | **0 个文件** | 数据确实删干净了 |
+| `admin_cli list-targets` 的 `UsedSize` 合计 | **25.45 GiB** | 3FS 自己的逻辑用量 |
+| `df -h /mnt/3fs` / `statvfs` | **48.66 GiB used / 2949.87 GiB free** | 比逻辑用量多 **23 GiB**，且 2 分钟内不回落 |
+
+**根因**（已读源码确认）：
+- `hf3fs_statfs`（`src/fuse/FuseOps.cc:1837`）把 `metaClient->statFs()` 返回的
+  `capacity`/`free` 直接填进 `statvfs`；
+- 而 `FileHelper::updateStatFs`（`src/meta/components/FileHelper.cc:139`）累加的是
+  **各 storage 节点 `querySpaceInfo` 上报的磁盘 `free`**，并且 `statFs` 走
+  `statfs_cache_time` 缓存。
+
+所以 **`df` 反映的是「底层 SSD 还剩多少」，不是「3FS 里存了多少」**：
+- 底层盘上一切非 3FS 的占用、未回收的 chunk、预留空间，都会算进 `used`；
+- 反过来，即便文件已删，只要底层还没回收完、或缓存未过期，`df` 也不会立刻下降。
+
+**处置（重要）**：
+1. **容量告警与容量规划必须用 `list-targets` 的 `UsedSize` 或 exporter 的
+   `opic_3fs_disk_usage_ratio`，不能用 `df`**。用 `df` 会误报「盘快满了」。
+2. 压测脚本的清理校验不能只信 `df`；至少同时校验「文件数 = 0」。
+3. 本方案 §0.2 里的「容量 3.0 TiB / 已用 24–29 GiB」是 `df` 口径，与 `UsedSize`
+   不是同一件事，引用时必须注明。
+
 ---
 
 ### 4.3 T2 KV-cache 数据通路（本方案的核心增量）
@@ -888,7 +918,8 @@ T_total = T_client_cpu + T_usrbio_submit + T_rdma + T_craq + T_disk
 | R8 | 误改生产 chainTable/stripe | 数据面风险 | 低/高 | 只读命令白名单；`set-layout` 仅测试目录；变更双人复核 |
 | R9 | 本地 target 命中导致高估 | 结论错误 | 高 | §7.3 固定非本地 chain |
 | R10 | RF=1 小集群资源不足 | 对照实验做不了 | 中 | 变更窗口 + ResourceQuota；做不了就写「未执行」 |
-| R11 | 测试文件残留 | 占满 3 TiB | 中 | run-id 目录 + 结束清理 + `df` 校验 |
+| R11 | 测试文件残留 | 占满 3 TiB | 中 | run-id 目录 + 结束清理 + **用 `list-targets` 的 `UsedSize` 校验**（`df` 口径不准，见 T1.4） |
+| R11b | **`df` 与真实逻辑用量不一致**（实测差 23 GiB） | 容量告警误报、清理校验失真 | 确定 | §T1.4：容量规划/告警一律用 `UsedSize` 或 exporter 指标，禁用 `df` |
 | R12 | 代理/镜像拉取不稳定 | 工具链构建中断 | 中 | 全部走 `http://10.26.8.196:13228`；产物落本地缓存 |
 
 ---
