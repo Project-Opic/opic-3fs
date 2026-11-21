@@ -33,15 +33,35 @@ else:
 
 ## 怎么用
 
+两种用法，任选其一。
+
+**A. 直接应用标准补丁（推荐提交上游时用）**
+
+```bash
+cd /path/to/sglang
+git apply --check /path/to/mini-3fs-metadata.patch   # 先检查
+git apply /path/to/mini-3fs-metadata.patch
+```
+
+补丁路径已带完整仓库相对路径（`python/sglang/srt/mem_cache/storage/hf3fs/...`），
+在 sglang 仓库根目录执行即可。已在本地用 `git apply --check` 验证通过，
+应用后的产物与已通过全部测试的版本**逐字节一致**。
+
+**B. 用生成脚本（上游结构变化时用）**
+
 ```bash
 # 生成补丁后的文件（默认就地打补丁并备份 .orig）
 python3 mini-3fs-metadata-fix.py /path/to/sglang/.../mini_3fs_metadata_server.py
 
 # 只产出到另一个文件（推荐，便于审阅）
 python3 mini-3fs-metadata-fix.py <orig> -o <patched>
-
-# 幂等：已打过补丁的文件会被识别并拒绝重复打
 ```
+
+脚本基于 AST 定位、幂等（已打过会拒绝重复打），上游结构变化导致改不安全时**会中止**。
+
+## 给上游的 PR
+
+`PR-DRAFT.md` 是可直接粘贴到 GitHub 的 PR 描述（问题、修改、验证方法、回归风险、未包含项）。
 
 脚本会做 AST 校验：如果上游结构变化导致「目标方法区间内混入其他方法」，
 **会中止而不是盲改**。
@@ -49,9 +69,9 @@ python3 mini-3fs-metadata-fix.py <orig> -o <patched>
 ## 验证
 
 单元测试：`deploy/opic-k8s/scripts/3fs-bench-t2-metadata-fix-test.py`
-（24 项，含 5 个场景：崩溃、泄漏、TTL 回收、原语义、LRU 驱逐）
+（29 项，含 6 个场景：崩溃、泄漏、TTL 回收、删除未确认 key、原语义、LRU 驱逐）
 
-- 补丁版：**24/24 PASS**
+- 补丁版：**29/29 PASS**
 - 原版对照：场景 A/B 均 `KeyError: 'dictionary is empty'`
 
 端到端（真实 HTTP 服务）：

@@ -31,13 +31,10 @@ import sys
 PATCH_MARKER = "# === opic patch: safe allocation + pending reclaim ==="
 
 NEW_METHODS = '''
-    # === opic patch: safe allocation + pending reclaim ===
+    # --- allocation safety: reject instead of raising, reclaim stale reservations ---
 
     def _reclaim_expired_pending(self, now: float) -> None:
-        """回收超过 TTL 仍未 confirm 的预留页。
-
-        上游没有这一步，导致「reserve 后客户端崩溃」的页永久泄漏，最终打满后崩溃。
-        """
+        """Reclaim pages reserved more than pending_ttl seconds ago without confirm."""
         expired = [k for k, (_, ts) in self.pending.items() if now - ts > self.pending_ttl]
         for k in expired:
             # pending 里存的是 (page_index, ts)，顺序不能弄反
@@ -45,10 +42,13 @@ NEW_METHODS = '''
             if page_index not in self.free_pages:
                 self.free_pages.append(page_index)
 
-    def reserve_and_allocate_page_indices(self, keys):
-        """分配页索引；无可用页时返回 (False, -1) 而不是抛异常。
+    def reserve_and_allocate_page_indices(
+        self, keys: List[Tuple[str, str]]
+    ) -> List[Tuple[bool, int]]:
+        """Reserve and allocate page indices for keys.
 
-        返回值的第二个元素为 -1 表示「本次未能分配」，调用方应视为可重试的背压信号。
+        Returns (False, -1) for entries that could not be allocated (backpressure)
+        instead of raising when all pages are in use.
         """
         with self.lock:
             now = _time.time()
@@ -69,12 +69,13 @@ NEW_METHODS = '''
                 if self.free_pages:
                     page_index = self.free_pages.pop()
                 elif self.key_to_index:
-                    # 保留上游的 LRU 驱逐语义
+                    # Preserve the existing LRU eviction behaviour.
                     evicted_key, page_index = self.key_to_index.popitem(last=False)
                     self.pending.pop(evicted_key, None)
                 else:
-                    # BUG-1 的根因位置：这里原来是 popitem()，空字典直接 KeyError。
-                    # 改为返回「无可用页」，让上层能优雅退避。
+                    # All pages are in use and there is nothing to evict.
+                    # The original code called popitem() here, which raises
+                    # KeyError on an empty OrderedDict. Report backpressure instead.
                     pass
 
                 if page_index < 0:
@@ -85,8 +86,12 @@ NEW_METHODS = '''
 
             return results
 
-    def confirm_write(self, written_keys_to_confirm, pages_to_release):
-        """确认写入并释放页（保持上游签名与语义，额外维护 pending）。"""
+    def confirm_write(
+        self,
+        written_keys_to_confirm: List[Tuple[str, int]],
+        pages_to_release: List[int],
+    ) -> None:
+        """Confirm write operations and release pages."""
         with self.lock:
             for key, page_index in written_keys_to_confirm:
                 self.key_to_index[key] = page_index
@@ -96,11 +101,12 @@ NEW_METHODS = '''
             for page_index in pages_to_release:
                 if page_index not in self.free_pages:
                     self.free_pages.append(page_index)
-                # 释放的页不应再挂在任何 pending 上
+                # A released page must not stay attached to any pending key.
                 for k in [k for k, (p, _) in self.pending.items() if p == page_index]:
                     self.pending.pop(k, None)
 
-    def delete_keys(self, keys):
+    def delete_keys(self, keys: List[str]) -> int:
+        """Delete keys and return count of deleted keys."""
         with self.lock:
             count = 0
             for key in keys:
@@ -111,21 +117,24 @@ NEW_METHODS = '''
                     self.pending.pop(key, None)
                     count += 1
                 else:
-                    # 删除一个只 reserve 未 confirm 的 key：也要把页还回去
+                    # Also release pages held by a key that was reserved but never
+                    # confirmed. pending stores (page_index, ts), so unpack both.
                     if key in self.pending:
-                        _, page_index = self.pending.pop(key)
+                        page_index, _ts = self.pending.pop(key)
                         if page_index not in self.free_pages:
                             self.free_pages.append(page_index)
                         count += 1
             return count
 
-    def clear_all(self):
+    def clear_all(self) -> None:
+        """Clear all metadata."""
         with self.lock:
             self.free_pages = list(range(self.num_pages))
             self.key_to_index.clear()
             self.pending.clear()
 
-    def get_page_indices(self, keys):
+    def get_page_indices(self, keys: List[str]) -> List[Optional[int]]:
+        """Get page indices for keys."""
         with self.lock:
             results = []
             for key in keys:

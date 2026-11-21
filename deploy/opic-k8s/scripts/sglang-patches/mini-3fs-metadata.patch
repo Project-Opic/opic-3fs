@@ -1,0 +1,121 @@
+--- a/python/sglang/srt/mem_cache/storage/hf3fs/mini_3fs_metadata_server.py
++++ b/python/sglang/srt/mem_cache/storage/hf3fs/mini_3fs_metadata_server.py
+@@ -3,6 +3,7 @@
+ import json
+ import logging
+ import threading
++import time as _time
+ from collections import OrderedDict
+ from pathlib import Path
+ from typing import Dict, List, Optional, Tuple
+@@ -32,6 +33,9 @@
+         self.num_pages = num_pages
+         self.free_pages: List[int] = list(range(num_pages))
+         self.key_to_index: OrderedDict[str, int] = OrderedDict()
++        # opic patch: reserve 后未 confirm 的页（key -> (page_index, ts)），用于超时回收
++        self.pending: Dict[str, Tuple[int, float]] = {}
++        self.pending_ttl: float = 30.0
+         # Todo: Support multi files for HF3FS
+ 
+     def exists_keys(self, keys: List[str]) -> List[bool]:
+@@ -39,11 +43,29 @@
+         with self.lock:
+             return [key in self.key_to_index for key in keys]
+ 
++    # --- allocation safety: reject instead of raising, reclaim stale reservations ---
++
++    def _reclaim_expired_pending(self, now: float) -> None:
++        """Reclaim pages reserved more than pending_ttl seconds ago without confirm."""
++        expired = [k for k, (_, ts) in self.pending.items() if now - ts > self.pending_ttl]
++        for k in expired:
++            # pending 里存的是 (page_index, ts)，顺序不能弄反
++            page_index, _ts = self.pending.pop(k)
++            if page_index not in self.free_pages:
++                self.free_pages.append(page_index)
++
+     def reserve_and_allocate_page_indices(
+         self, keys: List[Tuple[str, str]]
+     ) -> List[Tuple[bool, int]]:
+-        """Reserve and allocate page indices for keys."""
++        """Reserve and allocate page indices for keys.
++
++        Returns (False, -1) for entries that could not be allocated (backpressure)
++        instead of raising when all pages are in use.
++        """
+         with self.lock:
++            now = _time.time()
++            self._reclaim_expired_pending(now)
++
+             results = [None] * len(keys)
+             new_keys_to_process = []
+ 
+@@ -54,14 +76,25 @@
+                 else:
+                     new_keys_to_process.append((i, key, prefix_key))
+ 
+-            # Todo: Implementing data eviction logic after HiCache supports prefix information pass-through
+             for i, key, prefix_key in new_keys_to_process:
+-                if len(self.free_pages) > 0:
++                page_index = -1
++                if self.free_pages:
+                     page_index = self.free_pages.pop()
++                elif self.key_to_index:
++                    # Preserve the existing LRU eviction behaviour.
++                    evicted_key, page_index = self.key_to_index.popitem(last=False)
++                    self.pending.pop(evicted_key, None)
+                 else:
+-                    page_index = self.key_to_index.popitem(last=False)[1]
++                    # All pages are in use and there is nothing to evict.
++                    # The original code called popitem() here, which raises
++                    # KeyError on an empty OrderedDict. Report backpressure instead.
++                    pass
+ 
+-                results[i] = (False, page_index)
++                if page_index < 0:
++                    results[i] = (False, -1)
++                else:
++                    self.pending[key] = (page_index, now)
++                    results[i] = (False, page_index)
+ 
+             return results
+ 
+@@ -75,10 +108,14 @@
+             for key, page_index in written_keys_to_confirm:
+                 self.key_to_index[key] = page_index
+                 self.key_to_index.move_to_end(key)
++                self.pending.pop(key, None)
+ 
+             for page_index in pages_to_release:
+                 if page_index not in self.free_pages:
+                     self.free_pages.append(page_index)
++                # A released page must not stay attached to any pending key.
++                for k in [k for k, (p, _) in self.pending.items() if p == page_index]:
++                    self.pending.pop(k, None)
+ 
+     def delete_keys(self, keys: List[str]) -> int:
+         """Delete keys and return count of deleted keys."""
+@@ -89,7 +126,16 @@
+                     page_index = self.key_to_index.pop(key)
+                     if page_index not in self.free_pages:
+                         self.free_pages.append(page_index)
++                    self.pending.pop(key, None)
+                     count += 1
++                else:
++                    # Also release pages held by a key that was reserved but never
++                    # confirmed. pending stores (page_index, ts), so unpack both.
++                    if key in self.pending:
++                        page_index, _ts = self.pending.pop(key)
++                        if page_index not in self.free_pages:
++                            self.free_pages.append(page_index)
++                        count += 1
+             return count
+ 
+     def clear_all(self) -> None:
+@@ -97,6 +143,7 @@
+         with self.lock:
+             self.free_pages = list(range(self.num_pages))
+             self.key_to_index.clear()
++            self.pending.clear()
+ 
+     def get_page_indices(self, keys: List[str]) -> List[Optional[int]]:
+         """Get page indices for keys."""

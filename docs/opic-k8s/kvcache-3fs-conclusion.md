@@ -104,7 +104,7 @@ prefill 之后、下一轮请求复用显存之前，属延迟敏感路径。
 
 | 缺陷 | 影响 | 状态 |
 |---|---|---|
-| `mini_3fs_metadata_server` 页面打满后 **HTTP 500** | KV-cache 高频淘汰场景下元数据服务崩溃 | **已打最小补丁**：改为返回 `-1` 背压 + pending TTL 回收。单元 24/24、端到端、持久化均验证 |
+| `mini_3fs_metadata_server` 页面打满后 **HTTP 500** | KV-cache 高频淘汰场景下元数据服务崩溃 | **已打最小补丁**：改为返回 `-1` 背压 + pending TTL 回收。单元 29/29、端到端、持久化均验证；**PR 草案已就绪** |
 | `reserve` 后未 `confirm` 的页**永久泄漏** | 客户端崩溃即泄漏，累积后打满 | 同上补丁一并修复 |
 
 补丁位置：`deploy/opic-k8s/scripts/sglang-patches/`。

@@ -98,6 +98,25 @@ check(all(v is None for v in m4.get_page_indices(["nope1"])), "未写入 key 索
 m4.clear_all()
 check(len(m4.free_pages) == 16 and not m4.key_to_index and not m4.pending, "clear 复位完整")
 
+# ---- F) 删除「只 reserve 未 confirm」的 key 必须归还页 ----
+# 这是曾经漏测的路径：pending 存的是 (page_index, ts)，解包写错会把时间戳塞进 free_pages。
+print("\n== F) 删除未 confirm 的 key 必须归还页")
+m6 = RankMetadata(8)
+r = m6.reserve_and_allocate_page_indices([("u0", "p"), ("u1", "p"), ("u2", "p")])
+reserved_pages = sorted(i for _, i in r)
+free_before = len(m6.free_pages)
+check(len(m6.pending) == 3, "3 个页进入 pending")
+m6.delete_keys(["u0"])
+check(len(m6.pending) == 2, "pending 移除被删的 key")
+check(len(m6.free_pages) == free_before + 1,
+      f"页被归还（free {free_before} -> {len(m6.free_pages)}）")
+check(all(0 <= p < 8 for p in m6.free_pages),
+      f"free_pages 里都是合法页索引（实际 {sorted(m6.free_pages)}）")
+# pending.values() 是 (page_index, ts)，第一个字段才是页
+still_held = {p for p, _ts in m6.pending.values()}
+returned = set(reserved_pages) - still_held
+check(returned <= set(m6.free_pages), f"被删 key 的页确在 free_pages 中（{sorted(returned)}）")
+
 # ---- E) LRU 驱逐仍有效 ----
 print("\n== E) LRU 驱逐（free 空但 dict 非空）")
 m5 = RankMetadata(4)
