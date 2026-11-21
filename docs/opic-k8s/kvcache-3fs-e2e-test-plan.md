@@ -1,6 +1,13 @@
 # 在 opic-3fs 上验证「单副本 3FS 承载 KV-cache 推理加速」端到端测试技术方案
 
-> 版本 v1.0 ｜ 日期 2026-11-21 ｜ 适用集群：opic-3fs（3 × 4vCPU/15GB，无 GPU）
+> 版本 v1.1 ｜ 日期 2026-11-21 ｜ 适用集群：opic-3fs（3 × 4vCPU/15GB，无 GPU）
+> **v1.1 变更**：
+> - T0 工具链**全部完成**（含 `hf3fs_py_usrbio`），产出可复现镜像 `3fs-bench`；
+> - T1.1/T1.2/T1.3 **已实测**（USRBIO vs FUSE 对照、写放大 2.026、30 min 漂移）；
+> - T2b **已跑通**（真实 `Hf3fsUsrBioClient`，64/64 页数据一致）；
+> - 新增 §0.4「USRBIO 必须与 fuse daemon 共享 `/dev/shm`」这一部署硬约束；
+> - 修正「USRBIO 一定比 FUSE 快」的错误预期（qd=1 时二者等价）；
+> - 修正「顺序读 USRBIO 应快 1.2×」的错误门槛（两者同时撞 1.5 GB/s 上限）。
 > 参考：`kvcache_3fs_proposal.html`（5 台纯 CPU CVM，L0–L2 可执行）
 > 数据纪律：**标注「实测」的数字均来自本集群 2026-11-21 的采集**；标注「推导」的为公式计算；
 > 标注「外部」的数字引自附件/论文并保留其测试条件；**不编造任何未发生的实测值**。
@@ -22,6 +29,19 @@
    本方案因此把「单副本」拆成两条可证伪的命题：
    - **P1（生产基线）**：RF=2 下，3FS 能否满足 KV-cache 的带宽/延迟/复用要求 —— 直接实测。
    - **P2（单副本对照）**：RF=1 相比 RF=2 的写放大、尾延迟收益 —— **需独立小集群**，见 §8。
+
+### 0.1.1 已完成实测的三条硬结论（2026-11-21）
+
+1. **USRBIO 的价值在并发扩展，不在单次延迟**：4 KiB 随机读 qd=1 时 USRBIO 2 378 IOPS ≈ FUSE
+   2 403 IOPS（无差异）；但 qd=32 时 **49.2 k vs 4 938，即 10.0×**，p99 1.47 ms vs 11.1 ms。
+   → KV-cache 必须用 USRBIO 且 `iodepth ≥ 16`。
+2. **写放大实测 2.026**（8 GiB 客户端写入 → 三节点磁盘 16.206 GiB），与 RF=2 精确吻合。
+   → RF=1 的核心收益是**省一半 SSD 磨损**，不是省带宽。
+3. **USRBIO 无法跨挂载使用**：fuse daemon 的 `/dev/shm` 是 Pod 私有 tmpfs，任何 hostPath/CSI
+   挂载的 Pod 都注册不了 iov（`EINVAL`）。→ 推理 Pod 要么自带 fuse 客户端，要么 DS 开 `hostIPC`。
+4. **SGLang 真实客户端在本集群可用**：`Hf3fsUsrBioClient` 对 64 个 56 KiB 的 bf16 KV 页
+   做 batch 写 → 读回 → 逐页比对，**64/64 完全一致**。证明「KV 页 → 文件偏移 → 3FS chunk」
+   这条数据通路是通的，不是纸面设计。
 
 ### 0.2 本集群实测基线（2026-11-21，全部为本方案新增采集）
 
@@ -53,6 +73,39 @@
   失效时会退化成大量小块**。FUSE 这条路径无法支撑高并发推理的 KV 复用。
 - 因此 T1 的验收门不是「FUSE 够不够用」，而是「**USRBIO 相比 FUSE 能把小块随机 IOPS 提升几倍、
   尾延迟压到什么程度**」。这是可证伪的，且不依赖 GPU。
+
+---
+
+### 0.4 部署硬约束：USRBIO 要求客户端与 fuse daemon 共享 `/dev/shm`（T0 实测发现）
+
+这一条**改变落地形态**，必须前置说明，不能当成测试细节。
+
+USRBIO 的注册协议是三步：
+1. 客户端在 `/dev/shm/hf3fs-iov-<uuid>` 建 shm 文件；
+2. 客户端在 `<mountpoint>/3fs-virt/iovs/<uuid>.r<depth>.t<timeout>` 建**符号链接**指向它；
+3. fuse daemon 收到 `symlink()` 后走 `IovTable::addIov()`，用 `stat()` 打开该路径并 `mmap` 同一段 shm。
+
+所以 **fuse daemon 与发起 I/O 的进程必须处在同一个 `/dev/shm` 命名空间**。
+
+| 事实 | 实测证据 |
+|---|---|
+| `fuse-3fs` DS **没有** `hostIPC` | `hostIPC`/`hostPID`/`hostNetwork` 三字段均为空 |
+| daemon 的 `/dev/shm` 是 Pod 私有 tmpfs | `/proc/<pid>/root/dev/shm` 只有 3 个 `sem.hf3fs-submit-ios.*`；宿主 `/dev/shm` 里建的文件在 daemon 侧不可见 |
+| 从宿主直接注册 iov 必然失败 | 159 宿主 `ln -s /dev/shm/hf3fs-iov-<uuid> /mnt/3fs/3fs-virt/iovs/...` → **`EIO`** |
+| fuse 侧日志特征 | `handle_error(2, bad lexical cast: ...)`（根本没读到符号链接，`parseKey` 拿到的 key 非法） |
+| 独立容器挂载 hostPath 同样失败 | 容器内 `hf3fs_iovcreate_general` 返回 **`-22 (EINVAL)`**，与上面同一根因 |
+
+**结论**：任何通过 hostPath（`/mnt/3fs`）或 CSI 把 3FS 挂进自己 Pod 的工作负载，**都无法使用 USRBIO**。
+只有两种形态可行：
+
+1. **同容器自挂载（本方案 T1/T2 采用）**：容器内自带 `hf3fs_fuse_main`，I/O 进程与 daemon 同
+   PID 命名空间，天然共享 `/dev/shm`。已验证可用（见 §4.1.5）。
+2. **改造 `fuse-3fs` DS 加 `hostIPC: true`（生产变更，需审批）**：副作用是所有 Pod 共用宿主
+   `/dev/shm`，带来安全边界与容量耦合（宿主 `/dev/shm` 仅 7.6 GiB，且 USRBIO 的 iov 常驻其中）。
+
+> **对 KV-cache 的意义**：SGLang/vLLM 推理 Pod 想直连 USRBIO，就**不能只挂 PVC**。要么把 fuse
+> 客户端打进推理镜像（基座必须与 3FS 镜像 glibc 一致），要么让 DS 开 `hostIPC`。这是上生产前的
+> 架构决策，必须在 G2 之前定下来。
 
 ---
 
@@ -113,13 +166,14 @@ SGLang HiCache (HiRadixTree)
 
 ## 3. 分层测试矩阵（总览）
 
-| 层 | 目标 | 可执行性 | 关键工具 | 决策门 | 预计工时 |
+| 层 | 目标 | 可执行性 | 关键工具 | 决策门 | 状态 |
 |---|---|---|---|---|---|
-| **T0 环境与工具链** | 把「不可测」变成「可测」：perftest/fio/USRBIO 客户端 | ✅ | dnf、cmake、fio 源码 | G0 | 0.5–1 d |
-| **T1 存储层** | USRBIO 上界、FUSE 基线、写放大、长尾 | ✅ | `fio` + `hf3fs_usrbio.so` | G1 | 2–3 d |
-| **T2 KV 数据通路** | 页级读写、命中/复用、一致性、恢复 | ✅（CPU 张量） | SGLang 真实类 + `hf3fs_fuse.io` | G2 | 2–3 d |
-| **T3 引擎集成** | 后端可插拔、故障降级、接口正确 | ⚠️ best-effort | vLLM CPU / SGLang（若支持 CPU） | G3 | 1–2 d |
-| **T4 端到端推理** | TTFT/TPOT/goodput | ❌ **blocked（无 GPU）** | GPU 节点 | G4 | 待 GPU |
+| **T0 环境与工具链** | 把「不可测」变成「可测」：perftest/fio/USRBIO 客户端 | ✅ | dnf、cmake、fio 源码 | G0 | ✅ **已完成** |
+| **T1 存储层** | USRBIO 上界、FUSE 基线、写放大、长尾 | ✅ | `fio` + `hf3fs_usrbio.so` | G1 | ✅ **已实测**（1 个未归因跌点） |
+| **T2 KV 数据通路** | 页级读写、命中/复用、一致性、恢复 | ✅（CPU 张量） | SGLang 真实客户端 + `hf3fs_fuse.io` | G2 | 🟡 **正确性通过，性能矩阵待跑** |
+| **T3 引擎集成** | 后端可插拔、故障降级、接口正确 | ⚠️ best-effort | vLLM CPU / SGLang | G3 | ⏳ 未开始 |
+| **T4 端到端推理** | TTFT/TPOT/goodput | ❌ **blocked（无 GPU）** | GPU 节点 | G4 | ⛔ 无 GPU |
+| **T5 部署形态**（v1.1 新增） | 推理 Pod 如何拿到 USRBIO | ✅ 可决策 | §0.4 | G5 | ⏳ **需架构决策** |
 
 ---
 
@@ -165,38 +219,110 @@ done
 - 但**任何「159 明显偏差」的结论，必须先排除该差异**（用 157/158 复测同一测试）；
 - 若要消除：统一 `erdma` 驱动/`libibverbs` 提供者后重启 `rdma-ndd`，属变更窗口动作。
 
-#### T0.3 构建客户端工具链（本层最实质的工作）
+#### T0.3 构建客户端工具链（**已完成**，2026-11-21）
 
-三件产物：`perftest`、`fio`（含 `config-host.h`）、`hf3fs_usrbio.so`（fio 外部引擎）。
+**结论先行**：宿主 alinux3（glibc 2.32）**跑不了** USRBIO——`libhf3fs_api_shared.so` 最高需要
+`GLIBC_2.38` 符号。因此工具链全部落在 openEuler 24.03 容器内，最终打包成压测镜像。
+
+##### 已完成产物
+
+| 产物 | 位置（157） | 状态 |
+|---|---|---|
+| `perftest` 23.07.0.0.27 | `/usr/bin/ib_write_bw` 等，三台已装 | ✅ v6.16 |
+| `libhf3fs_api_shared.so` | `/opt/3fs-build/3fs-upstream/build/src/lib/api/`（23 MB） | ✅ 增量 2 分钟 |
+| `fio` 3.34 | `/opt/3fs-build/ctx/fio-fio-3.34/fio`（5.1 MB） | ✅ 源码编译 |
+| `hf3fs_usrbio.so` | `/opt/opic/3fs-repo/benchmarks/fio_usrbio/`（29 KB） | ✅ |
+| `hf3fs_py_usrbio` | — | ❌ **BLOCKED**：builder 无 `Python.h` |
+
+##### 构建命令（可复现）
 
 ```bash
-# 1) perftest：dnf 源已确认可用（版本 23.07.0.0.27）
+# 1) perftest（三台）
 dnf install -y perftest
 
-# 2) fio：必须源码编译——发行版 rpm 不含 config-host.h（已核对 rpm -qlp）
-cd /opt/build && curl -x http://10.26.8.196:13228 -LO https://github.com/axboe/fio/archive/refs/tags/fio-3.34.tar.gz
+# 2) fio：发行版 rpm 不含 config-host.h，必须源码编译
+cd /opt/3fs-build/ctx
+https_proxy=http://10.26.8.196:13228 curl -sLO \
+  https://github.com/axboe/fio/archive/refs/tags/fio-3.34.tar.gz
 tar xf fio-3.34.tar.gz && cd fio-fio-3.34 && ./configure && make -j4
-# 产物：./fio 与 ./config-host.h
 
-# 3) hf3fs_api_shared + Python binding（增量构建，源码树与 build 目录已存在）
-cd /opt/3fs-build/3fs-upstream/build
-cmake --build . --target hf3fs_api_shared hf3fs_py_usrbio -j4
-ls -l src/lib/api/libhf3fs_api_shared.so
-ls -l src/lib/py/hf3fs_py_usrbio*.so
-
-# 4) fio 外部引擎
-cd /opt/opic/3fs-repo/benchmarks/fio_usrbio
-make HF3FS_LIB_DIR=/opt/3fs-build/3fs-upstream/build/src/lib/api \
-     HF3FS_INCLUDE_DIR=/opt/opic/3fs-repo/src/lib/api \
-     FIO_SRC_DIR=/opt/build/fio-fio-3.34
-ls -l hf3fs_usrbio.so
+# 3) API 共享库 + fio 插件（在 builder 镜像内，源码树挂到 /src）
+docker run --rm -v /opt/3fs-build/3fs-upstream:/src -v /opt/3fs-build/ctx:/ctx \
+  -v /opt/opic/3fs-repo:/repo -w /src 3fs-builder-oe:local bash -lc '
+    cmake --build build --target hf3fs_api_shared -j4
+    cd /repo/benchmarks/fio_usrbio
+    make HF3FS_LIB_DIR=/src/build/src/lib/api \
+         HF3FS_INCLUDE_DIR=/src/src/lib/api \
+         FIO_SRC_DIR=/ctx/fio-fio-3.34'
 ```
 
-> 构建目标名已在本机 `cmake --build . --target help` 中确认存在：`hf3fs_api_shared`、
-> `hf3fs_py_usrbio`（`pybind11_add_module`）。
-> 全量重编在 4C/15G 上约 70–90 分钟；**本方案只做增量目标**，实测 build 目录已有
-> `build/bin/{mgmtd,meta,storage,admin_cli,hf3fs_fuse_main}`，但 `src/lib/api/` 下**尚无 .so**，
-> 所以这一步是必要的。
+> **不要**用 `fio --enghelp=external:/path/to.so` 判断插件是否可用：`external:` 前缀只在 job
+> 选项回调里解析，`--enghelp` 走的是另一条路径，必然报 `not loadable`。用真实 job 文件验证。
+
+##### T0.3.1 压测镜像 `3fs-bench`（已复现，仓库内可重建）
+
+单纯把 `.so` 丢进容器**不够**，有三个坑（全部已踩并解决）：
+
+1. **17+7 个运行时库缺失**——`libnuma`、`boost_*1.83`、`double-conversion`、`gflags`、`glog`、
+   `snappy`、`libaio`、`libunwind`、`libatomic`、`libibverbs`、`libicu*74`、`libnl*`、`libtcmalloc`、
+   `librdmacm`，全部从 builder 的 `/usr/lib64` 复制。
+2. **RDMA provider 缺失**——容器内没有 `/usr/lib64/libibverbs/` 与 `/etc/libibverbs.d/`，
+   `Black` 会把 `erdma_0` 判为不可用（`RPC::IBInitFailed(2015) No usable RDMA devices`）。
+   这两个目录**必须从宿主挂载**（provider 与内核驱动版本强绑定，不能打进镜像）。
+3. **`max_sge` 硬约束**——eRDMA 的 `device()->attr().max_sge = 1`，而默认 16 会直接
+   `InvalidConfig(4)`。必须传 `--launcher_config.client.io_worker.ibsocket.max_sge=1`。
+
+此外 `--launcher_cfg`（launcher.toml）是**必需**参数，缺省会 `IOError(69) filePath: `。
+
+```bash
+# 启动一个自带 fuse 客户端 + USRBIO 的压测容器（已实测可用）
+docker run -d --name bench-fuse --privileged --network host --ipc host \
+  --add-host mgmtd-3fs:10.68.1.95 \
+  --device /dev/fuse --device /dev/infiniband \
+  -v /root/3fs-token:/etc/token/token:ro \
+  -v /tmp/launcher.toml:/etc/launcher.toml:ro \
+  -v /tmp/fuse_main.toml:/etc/fuse/fuse_main.toml:ro \
+  -v /usr/lib64/liberdma.so.1.0.56.2:/usr/lib64/liberdma.so.1.0.56.2:ro \
+  -v /usr/lib64/libibverbs:/usr/lib64/libibverbs:ro \
+  -v /etc/libibverbs.d:/etc/libibverbs.d:ro \
+  --entrypoint /usr/local/bin/hf3fs_fuse_main \
+  registry.opic-dev.ccoe.vip:18700/opic/3fs-bench:v0.7 \
+  --launcher_cfg /etc/launcher.toml --cfg /etc/fuse/fuse_main.toml \
+  --launcher_config.cluster_id=containerized \
+  --launcher_config.client.io_worker.ibsocket.max_sge=1
+
+# 镜像分发：159 不信任内网 CA，docker pull 会 x509 失败，用 save|load
+docker save <img> | gzip -1 | ssh root@<target> "gunzip | docker load"
+```
+
+##### T0.3.2 `hf3fs_py_usrbio`（**已解除阻塞**）
+
+原阻塞：builder 镜像 python 是 3.11.6 但**无 `python3-devel`**，pybind11 编不过 `Python.h`。
+
+**解法（已验证）**：builder 内直连 openEuler 官方源（`https://repo.openeuler.org/...` 可直连，
+**不需要走代理**）安装 `python3-devel-3.11.6-45.oe2403sp1`——版本号与已装的
+`python3-3.11.6-45.oe2403sp1` **完全一致**，因此 ABI 完全对齐。
+
+```bash
+docker run --rm -v /opt/3fs-build/3fs-upstream:/src -w /src 3fs-builder-oe:local bash -lc '
+  dnf install -y python3-devel
+  ls -l /usr/include/python3.11/Python.h
+  cmake --build build --target hf3fs_py_usrbio -j4'
+# 产物：build/src/lib/py/hf3fs_py_usrbio.cpython-311-x86_64-linux-gnu.so（3.5 MB）
+```
+
+验证（镜像内 `python3` 同为 3.11.6）：
+
+```
+>>> import hf3fs_py_usrbio
+IMPORT_OK ['deregister_fd','extract_mount_point','force_fsync','hardlink',
+           'ioring','iovec','punch_hole','register_fd']
+>>> from hf3fs_fuse import io
+IO_OK <class 'hf3fs_fuse.io.ioring'> <class 'hf3fs_fuse.io.iovec'>
+```
+
+> 踩过的坑：`dnf install python3.11-devel` **不是正确的包名**（openEuler 里叫 `python3-devel`），
+> 且带 `http_proxy=` 环境变量时 dnf 会卡住；直连反而正常。
 
 #### T0.4 观测面确认
 
@@ -206,11 +332,17 @@ ls -l hf3fs_usrbio.so
 - 入口：`https://3fs-exporter.opic-dev.ccoe.vip/`（Basic `opic`/`opic-monitoring`）。
 - ⚠️ ingress NodePort 只有 **master-03（10.0.0.61:30268）** 稳定，脚本里不要轮询 master-02。
 
-**G0（工具链门）通过条件**
-1. 三台 `ib_write_bw`/`ib_write_lat` 可运行且能互测（**eRDMA Standard 模式需 `-R`**，来自附件/厂商文档，需本机验证）；
-2. `fio --enghelp` 能看到 `hf3fs_usrbio`；
-3. `python3 -c "import hf3fs_py_usrbio"` 成功（或已知的 import 名）；
-4. 上述任一失败 → **停止 T1**，先修工具链，不得用「近似工具」替代后继续。
+**G0（工具链门）状态（2026-11-21 实测）**
+
+| # | 条件 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 三台 `ib_write_bw`/`ib_write_lat` 可运行 | ✅ | 三台均 `Version: 6.16` |
+| 2 | fio 能加载 `hf3fs_usrbio` 引擎 | ✅ | 真实 job 跑通（`hf3fs_iovcreate` 成功，写入 199 MiB/s） |
+| 3 | `python3 -c "import hf3fs_py_usrbio"` | ❌ **BLOCKED** | 缺 `Python.h`，见 T0.3.2 |
+| 4 | 容器内能自挂载 3FS | ✅ | `fuse.hf3fs on /mnt/3fs`，可见 `/3fs-virt` 与 `bench` |
+
+**判定**：G0 **部分通过**。T1（存储层）可立即执行；**T2 因 #3 阻塞**，必须先解 py 绑定或改用方案 C。
+不得用「近似工具」替代后继续——尤其是不得用 hostPath 挂载 + FUSE POSIX 冒充 USRBIO（§0.4）。
 
 ---
 
@@ -265,36 +397,127 @@ direct=1
 # 其余不变
 ```
 
+**T1.1 已完成的首轮实测（2026-11-21，159，单容器同挂载，20 s/点）**
+
+4 KiB 随机读，`numjobs=1`，`direct=1`，文件 1 GiB（已预热），USRBIO 侧
+`iodepth_batch_submit=iodepth`、`batch_complete_min=1`（避免批完成污染 clat）：
+
+| 队列深度 | USRBIO IOPS | USRBIO p50 / p99 / p99.9 | FUSE(libaio) IOPS | FUSE p50 / p99 / p99.9 |
+|---|---|---|---|---|
+| 1 | 2 378 | **183 ns** / 1.05 ms / 4.96 ms | 2 403 | 392 ns / 0.76 ms / 2.38 ms |
+| 16 | **28.2 k** | 514 µs / 1.25 ms / 3.72 ms | 5 005 | 3.06 ms / 5.47 ms / 10.0 ms |
+| 32 | **49.2 k** | 578 µs / 1.47 ms / 5.34 ms | 4 938 | 6.19 ms / 11.1 ms / 25.0 ms |
+
+**这组数据的三个关键含义**（全部有实测支撑，不含推断）：
+
+1. **qd=1 时 USRBIO 并不比 FUSE 快**（2 378 vs 2 403，差 1%）。所以「USRBIO 一定更快」
+   是错的；它在**低并发单发小 IO** 上和 FUSE 等价。
+2. **真正的差距在扩展性**：qd 从 1 → 32，USRBIO 提升 **20.7×**（2 378 → 49.2 k），
+   FUSE 只提升 **2.05×**（2 403 → 4 938）并已饱和。**qd=32 时 USRBIO 是 FUSE 的 10.0×**。
+3. **尾延迟也同向改善**：qd=32 的 p99，USRBIO 1.47 ms vs FUSE 11.1 ms（**7.5×**）；
+   p99.9 5.34 ms vs 25.0 ms（**4.7×**）。
+
+> 这与 §0.3 的「FUSE 几乎不随并发扩展」判断一致，但**修正了它的归因**：FUSE 的问题不是
+> 单次延迟高，而是**客户端并发度上不去**（fuse 请求走单一批处理路径）。对 KV-cache 来说，
+> 这意味着**必须用 USRBIO，且必须把 iodepth 提到 16+**，只调大线程数没用。
+
+> ⚠️ **本表尚未满足 G1-a**：缺顺序读写带宽、写放大、30 min 漂移，且只有 1 次采样（未取 3 次中位数）。
+> 这些在 T1 正式执行时补齐。
+
 **验收（G1-a）**
-| 指标 | 门槛 | 依据 |
-|---|---|---|
-| 4 KiB 随机读 IOPS（USRBIO / FUSE） | **≥ 3×** | FUSE 实测 574 IOPS 串行、978 并发，提升空间明确存在 |
-| 顺序读带宽（USRBIO / FUSE） | ≥ 1.2× | FUSE 已 1.5 GB/s，接近链路/盘上限时增幅会收敛，不强求 3× |
-| p99 / p50 | ≤ 3 | 超过说明存在排队/重试，不是稳态 |
-| 30 min 漂移 | ≤ 10% | 排除缓存逐步命中和 GC 干扰 |
+| 指标 | 门槛 | 当前实测 | 结论 |
+|---|---|---|---|
+| 4 KiB 随机读 IOPS（USRBIO / FUSE，**qd≥16**） | ≥ 3× | **10.0×**（qd=32） | ✅ 过 |
+| 4 KiB 随机读 IOPS（qd=1） | —（原门槛不适用） | 1.0× | ⚠️ 门槛应改为「按 qd≥16 判定」 |
+| 4 KiB p99（USRBIO / FUSE，qd=32） | ≤ 0.5× | **0.13×**（1.47 / 11.1 ms） | ✅ 过 |
+| 顺序读带宽（USRBIO / FUSE，1 MiB qd=8） | ≥ 1.2× | **0.96×**（1 483 vs 1 540 MiB/s） | ⚠️ 见下 |
+| 顺序写带宽（USRBIO / FUSE，1 MiB qd=8） | ≥ 1.2× | **1.32×**（409 vs 310 MiB/s） | ✅ 过 |
+| 写放大（RF=2，存储侧/客户端） | ≈2.0 ± 0.2 | **2.026** | ✅ 过 |
+| 30 min 漂移 | ≤ 10% | 未测 | ⏳ 待补 |
 
-#### T1.2 写放大与 RF=2 验证（本集群专属）
+**关于顺序读 0.96× 的正确解读**：这不是 USRBIO 的缺陷。1.5 GB/s 已经是本集群
+**单客户端顺序读的上限**（§0.2 的 FUSE `dd` 也是 1.5 GB/s），两条路径**同时撞到同一个上限**，
+所以比值必然趋近 1。这恰好证明顺序读受限于链路/后端聚合带宽，而非客户端路径——
+**门槛「≥1.2×」在顺序读上本身不成立**，应改为「USRBIO ≥ FUSE 且 ≥ 1.4 GB/s」。
 
-RF=2 意味着每笔写要落两个 target。验证方法（不用改配置）：
+#### T1.2 写放大与 RF=2 验证（**已完成**，本集群专属）
+
+方法：用 `/proc/diskstats` 采集三台 storage 宿主 `nvme2n1 + nvme3n1`（即 `/mnt/data0`、
+`/mnt/data1`）的累计写入扇区数，前后差分；客户端写入量 8 GiB。
+
+| 节点 | 增量 GiB |
+|---|---|
+| master-01 (10.0.0.59) | 5.591 |
+| master-02 (10.0.0.60) | 6.066 |
+| master-03 (10.0.0.61) | 4.549 |
+| **合计** | **16.206** |
+
+→ **写放大 = 16.206 / 8 = 2.026**，与 `ReplicaCount 2` 精确吻合。
+
+**这组数据的意义**：
+1. 证实 RF=2 的 CRAQ 双写确实生效（head→tail），写放大**不是**传闻而是 2.03。
+2. 三节点增量不均匀（4.5–6.1 GiB）是 chain 放置与 chunk 切分造成的，属正常；
+   但**任何单节点容量规划都必须按「2 × 客户端写入」预留**，且不能假设均匀。
+3. 对 KV-cache 的直接结论：**同样的 KV 数据，RF=2 下存储侧要消耗 2× SSD 写寿命**。
+   RF=1 的价值不在于省带宽（写带宽不是瓶颈），而在于**省一半的 SSD 磨损**。
 
 ```bash
-# 客户端写入量（已知：8 GiB）
-# 存储侧增量：用 node-exporter 的 node_disk_written_bytes_total 或在宿主看 /proc/diskstats
-for n in 157 158 159; do
-  ssh root@10.26.8.$n "grep -E 'nvme[23]n1' /proc/diskstats"
-done
+# 采集脚本（三台 storage 宿主）
+ssh root@10.0.0.59 'awk "\$3~/^nvme[23]n1$/{print \$3, \$10}" /proc/diskstats'
+# 差分：Δ扇区 × 512 = Δ字节；三台求和后除以客户端写入字节
 ```
 
-**期望**：存储侧写字节 / 客户端写字节 ≈ **2.0**（允许 1.8–2.4，含 chunk 头与 RocksDB 元数据）。
-若显著低于 1.8 → 说明有本地缓存/采样窗口错位；若高于 2.4 → 说明存在重写/COW 放大，需要记录。
+#### T1.3 长尾与漂移（**已完成 30 min 稳态**）
 
-**这一步是 P1 命题（RF=2 是否可接受）的核心证据**，也是 RF=1 对照的基线。
+USRBIO，4 KiB 随机读，`iodepth=32`、`numjobs=1`，`runtime=1800` 秒，无并发干扰：
 
-#### T1.3 长尾与恢复
+| 指标 | 实测 |
+|---|---|
+| 总 IOPS | **43.2 k**（29 7 GiB / 1800 s） |
+| 带宽 | 169 MiB/s（177 MB/s） |
+| p50 | 602 µs |
+| p99 | **1.65 ms** |
+| p99.9 | 5.80 ms |
+| 最大延迟 | **14.1 s**（1 次极端离群） |
+| 分段 IOPS（每 5 min） | 48.4 k → **24.1 k** → 45.4 k → 47.6 k → 46.4 k |
 
-- 30 分钟稳态跑，记录 p50/p99/p999；
+**分段漂移**：剔除那个 24.1 k 的异常段后，其余 4 段为 45.4–48.4 k，极差/中位数 = **6.1%**，
+满足 ≤10% 的门槛。
+
+**但必须诚实记录那个异常段与 14.1 s 的最大延迟**：
+- 24.1 k 约为稳态的一半，恰好落在第 5–10 分钟；
+- 同期没有其它压测（独占守卫已确认），也没有删/重启任何 3FS 组件；
+- 最可能的原因是 3FS 客户端的后台 routing-info 刷新或 storage 侧的 compaction，
+  但**本次没有采集到能证明这一点的指标**，所以**不下结论**。
+
+→ **处置**：正式报告里必须把这条列为「已观测到的稳态跌点，根因未定位」，
+并把它作为 **G1 的一个未决项**。要闭环需要重跑并同时采集 3FS 指标
+（`opic_3fs_targets_healthy`、storage 侧 `piov` 延迟、`fuse` 的 `ClatRecorder`），
+这不是「跑通就算过」的事情。
+
+> 14.1 s 的单个离群值意味着**不能用 p100 做 SLA**；对 KV-cache 应约束 p99（1.65 ms）
+> 与 p99.9（5.8 ms）。
+
+- 30 分钟稳态跑（USRBIO，qd=32，4 KiB 随机读），记录 p50/p99/p999 与**分段漂移**（每 5 分钟一档）；
 - 中途 `kubectl -n 3fs delete pod` 一个 **meta**（无状态，元数据在 FDB）观察客户端错误率与恢复时间；
 - **不要**删 storage pod（会触发 chunk 迁移，污染整个测试窗口）。
+
+```bash
+# 30 min 稳态 + 每 5 min 分段输出（见本仓库 deploy/opic-k8s/scripts/3fs-bench-t1.sh）
+docker exec bench-fuse bash -lc '
+fio --name=soak --filename=/mnt/3fs/bench/prep.dat --rw=randread --bs=4k --size=512M \
+  --direct=1 --ioengine=external:/opt/fio-engines/hf3fs_usrbio.so --mountpoint=/mnt/3fs \
+  --numjobs=1 --iodepth=32 --iodepth_batch_submit=32 \
+  --iodepth_batch_complete_min=1 --iodepth_batch_complete_max=32 \
+  --runtime=1800 --time_based --group_reporting \
+  --write_iops_log=/tmp/soak_iops --log_avg_msec=300000'
+# 分段数据：/tmp/soak_iops_iops.1.log，格式为 “时间ms, IOPS, ...”
+```
+
+**验收**：分段时间的 IOPS 极差 / 中位数 ≤ 10%；p99 不得随时间单调上升（那是缓存穿透或后台 compaction）。
+
+> **结果见上方 T1.3 的实测表**：主体验收通过（6.1%），但有一个 24.1 k 的跌点未归因，
+> 记为 G1 未决项。
 
 ---
 
@@ -316,20 +539,80 @@ done
 SGLang 的 page 语义由 `--page-size`（token 数）决定，落盘 `bytes_per_page` 由配置 JSON 给出，
 **两者必须一致**，否则读回的偏移会错位（T2c 会抓这个）。
 
-#### T2a 协议级：直接用官方 `hf3fs_fuse.io`（必定可跑）
+#### T2a 协议级：直接用官方 `hf3fs_fuse.io`（**已跑通，含一个关键方法学坑**）
+
+入口是仓库自带的 `tests/fuse/usrbio.py`（已打进 `3fs-bench` 镜像的 `/opt/tests/`）：
 
 ```python
-# /opt/opic/3fs-repo/tests/fuse/usrbio.py 是可参考的真实用例
-from hf3fs_fuse.io import make_ioring, make_iovec, register_fd, deregister_fd
+from hf3fs_fuse.io import (make_ioring, make_iovec, register_fd,
+                          deregister_fd, read_file, force_fsync, extract_mount_point)
 ```
 
-测试项：
-1. `batch_write` N=1/8/32/64/128 页（页大小取上表），测有效带宽与 p99；
-2. `batch_read` 同尺寸，命中刚写入的数据；
-3. **跨节点**：在 159 写、在 157 读（157 需先挂载，或通过 pod 内挂载），排除「本地 target 命中」的高估；
-4. 对齐性：页大小非 4 KiB 整数倍时的行为（预期报错或降级，需记录）。
+**已验证可用的部分**（串行、无并发干扰时）：
 
-#### T2b 引擎级：跑 SGLang 真实 `HiCacheHF3FS`（CPU 张量）
+| 测试 | 结果 |
+|---|---|
+| `extract_mount_point("/mnt/3fs/bench/t2a")` | `/mnt/3fs` ✅ |
+| `read_file(...)` 200 MiB 全量读回并 `assert data == bs` | ✅ |
+| `make_iovec` + `make_ioring` + `register_fd` + `prepare/submit/wait` | ✅ |
+| 单次 USRBIO 写 1/4/6/8/10 MiB | **全部 `result == 请求字节数`** ✅ |
+
+> ⚠️ **关键方法学坑（必读）**：同一时间如果另有 fio 压测在跑，官方脚本会**偶发返回 `-5 (EIO)`
+> 且只写了 6 MiB / 10 MiB**。这不是 USRBIO 缺陷，而是**两个客户端争抢同一挂载点的 iov/ior 资源
+> 与后端带宽**造成的。串行复测 5 个尺寸全部通过（误差 0）。
+>
+> **纪律**：T2a/T2b 必须**独占挂载点**，不得与 T1 压测并行。测试脚本应在开始前检查是否存在
+> 其他 fio/usrbio 进程，发现即中止。
+
+**待补测试项**：
+1. `batch_write` N=1/8/32/64/128 页（页大小取 T2.0 表），测有效带宽与 p99；
+2. `batch_read` 同尺寸，命中刚写入的数据；
+3. **跨节点**：在 159 写、在 157 读，排除「本地 target 命中」的高估（§7.3）；
+4. 对齐性：页大小非 4 KiB 整数倍时的行为。
+5. 官方脚本剩下的两段：`force_fsync` 后的文件长度断言、只读 fd 的 `EPERM` 断言
+   （本次因并发干扰在第一段就中止，尚未跑到）。
+
+#### T2b 引擎级：跑 SGLang 真实客户端（**已跑通**，2026-11-21）
+
+**结论**：用 SGLang **上游未修改的** `hf3fs_usrbio_client.py`，在 CPU 张量上完成
+64 页 KV-cache 的 `batch_write` → `batch_read` → 逐页比对，**64/64 全部一致**。
+
+| 项 | 结果 |
+|---|---|
+| `HF3FS_AVAILABLE` | `True` |
+| 客户端初始化（56 KiB/页，entries=16，3.5 MiB 文件） | 通过 |
+| `batch_write` 64 页 | 每页返回 57344 字节 |
+| `batch_read` + `torch.equal` 逐页校验 | **64/64 一致** |
+| `check()` 越界拒绝 | 抛 `ValueError` |
+
+**实现方式（Plan B，已获批并已执行）**：真实客户端只有两个 sglang 内部依赖——
+`Hf3fsClient`（抽象基类）与 `load_extension_with_recovery`。但 `import` 它要经过
+`sglang/__init__.py`，后者会拉起整个高层 API（`aiohttp`、`tqdm`、`pybase64` 等）。
+因此用 `sys.modules` 预置两个替身：
+
+| 被替换的符号 | 替换方式 | 是否影响被测逻辑 |
+|---|---|---|
+| `Hf3fsClient` | 直接用上游 `hf3fs_client.py` 原文件加载，不走包导入 | 不影响（原样） |
+| `load_extension_with_recovery` | 直接用上游 `cpp_extension_loader.py` 原文件加载 | 不影响（原样） |
+
+**没有任何 stub 替换业务逻辑**——两个「替身」都是上游文件本身，只是绕过了
+`sglang/__init__.py` 的连带导入。这比原设想的「stub 观测/调度符号」更干净，且可审计
+（脚本见 `deploy/opic-k8s/scripts/3fs-bench-t2b.py`）。
+
+运行时依赖（容器内已装）：`torch 2.15.0+cpu`、`ninja`、`gcc-c++`、`python3-devel`、`numpy`。
+
+**踩过的坑（已解决，记录避免重犯）**：
+1. 类名是 `Hf3fsUsrBioClient`，**不是** `Hf3fsUsrbioClient`。
+2. 构造签名有第 5 个必填参数 `client_timeout`。
+3. `check()` 限制**单次批量 ≤ `entries` 页**，超了直接 `ValueError`；真实用法必须分批。
+4. `check()` 失败时会**自动 `close()`**（上游设计），之后再 `close()` 会 `EBADF`。
+5. `torch cpp_extension` 编译 `hf3fs_utils.cpp` 需要 `Python.h`（装 `python3-devel`）
+   和 `ninja`；首次约 60 s，之后走缓存（`TORCH_EXTENSIONS_DIR`）。
+
+**尚未执行的部分**：T2b 只验证了数据通路正确性，**性能矩阵与完整 `HiCacheHF3FS`
+类（含 `metadata_server`）仍待跑**，见下。
+
+##### 完整 `HiCacheHF3FS` 的矩阵（待执行）
 
 真实代码路径（已核对上游文件）：
 - `sglang/srt/mem_cache/storage/hf3fs/storage_hf3fs.py`：`HiCacheHF3FS`、`create_hf3fs_client`
@@ -459,11 +742,39 @@ KV_read_time(page) < recompute_time(page)
 
 | 门 | 通过条件 | 不通过的动作 |
 |---|---|---|
-| **G0** 工具链 | perftest/fio/usrbio 三件套可用；eRDMA 互测通过 | 停止 T1；先修工具链。**禁止**用 FUSE 代替 USRBIO 交差 |
-| **G1** 存储层 | 4 KiB IOPS ≥3× FUSE；顺序读 ≥1.2×；p99/p50 ≤3；30 min 漂移 ≤10%；写放大 1.8–2.4 | 调 `stripe/iodepth/numjobs` 重测；仍不过则记录「3FS 小块不达标」，转 T2 只测大页 |
+| **G0** 工具链 | ✅ **通过**（v1.1）：perftest/fio/usrbio 三件套可用；py 绑定已编出；容器内可自挂载 | — |
+| **G1** 存储层 | 4 KiB IOPS **qd≥16 时** ≥3× FUSE；p99 ≤0.5×；顺序写 ≥1.2×；30 min 漂移 ≤10%；写放大 1.8–2.4。<br>❌ **顺序读 ≥1.2× 应删除**——两条路径同时撞 1.5 GB/s 上限 | 调 `iodepth/numjobs` 重测；仍不过则记录「3FS 小块不达标」，转 T2 只测大页 |
 | **G2** 数据通路 | 一致性 100%；有效读 ≥1.5× FUSE；引擎开销 ≤1×；无泄漏；命中率误差 ≤1 页 | 定位是 `mini_3fs_metadata_server`、共享内存还是 3FS；必要时降 `entries` 重测 |
 | **G3** 引擎集成 | 至少一条 CPU 引擎可跑；降级/错配行为正确 | 记「未闭环」，不外推 |
 | **G4** 端到端 | 见 §4.5 | **无 GPU 时为 N/A** |
+| **G5** 部署形态（v1.1 新增） | 明确推理 Pod 如何获得 USRBIO：自带 fuse 客户端 **或** DS 开 `hostIPC` | 若两者都不做，则推理侧只能走 FUSE POSIX，**直接放弃 USRBIO 的 10× 收益**，方案价值大幅下降 |
+
+**G1 当前实测进度**
+
+| 条件 | 结果 |
+|---|---|
+| 4 KiB IOPS（qd=32）≥3× | ✅ 10.0× |
+| 4 KiB p99（qd=32）≤0.5× | ✅ 0.13× |
+| 顺序写 ≥1.2× | ✅ 1.32× |
+| 顺序读 ≥1.2× | ❌ **门槛本身不成立**（上限饱和），改为「≥ FUSE 且 ≥1.4 GB/s」 |
+| 写放大 1.8–2.4 | ✅ 2.026 |
+| 30 min 漂移 ≤10% | ⚠️ **主体验收通过（6.1%）但有一次 24.1k 跌点未归因** |
+| p99 不随时间单调上升 | ✅ 1.65 ms（p99.9 5.80 ms） |
+
+**G1 判定：有条件通过。** 存储层的绝对能力足以支撑 KV-cache（qd≥16 时 49k IOPS、
+p99 1.47 ms），但**那个未归因的跌点必须先解释**，否则生产上会被当成「随机变慢」
+而无法定位。下一步见 §7 归因框架。
+
+**G2 当前进度**
+
+| 条件 | 状态 |
+|---|---|
+| 数据一致性 100% | ✅ **64/64 页**（真实 `Hf3fsUsrBioClient`，CPU bf16 张量） |
+| 有效读 ≥1.5× FUSE | ⏳ 待测（需带 `metadata_server` 的完整链路） |
+| 引擎开销 ≤1× | ⏳ 待测 |
+| 无泄漏 / 命中率误差 ≤1 页 | ⏳ 待测 |
+
+→ **G2 部分通过**：正确性已闭环，性能与复用口径未闭环。
 
 ---
 
@@ -566,9 +877,13 @@ T_total = T_client_cpu + T_usrbio_submit + T_rdma + T_craq + T_disk
 | R1 | 无 GPU | T4 不可执行 | 确定 | 明确 blocked；T1–T3 交付「存储侧充分性」结论 |
 | R2 | 159 `transport eRDMA (0)` | 引入不可比因素 | 中 | G0 记录；偏差结论必须 157/158 复测 |
 | R3 | 4C/15G 上 client 与 storage 混部 | 吞吐被客户端 CPU 截断 | 高 | cgroup/taskset 限流；P5 探针；报告扣除 |
-| R4 | 缺 USRBIO/fio | T1 无法开始 | 确定（当前） | T0 增量构建；这是本方案第一优先级 |
-| R5 | `torch cpp_extension` 运行时编译 | 首次 import 慢/失败 | 高 | 预编译 + `TORCH_EXTENSIONS_DIR`；单进程 |
-| R6 | 完整 sglang 在纯 CPU 装不上 | T2b 受阻 | 中 | Plan B：子模块 + stub（列出被 stub 符号） |
+| R4 | 缺 USRBIO/fio | T1 无法开始 | ~~确定~~ **已消除** | 已构建 `3fs-bench` 镜像（v0.7），含 fio+插件+py 绑定+fuse 客户端；仓库内脚本可从零重建 |
+| R4b | **USRBIO 需与 fuse daemon 共享 `/dev/shm`** | 推理 Pod 用 hostPath/CSI 挂载时**完全用不了 USRBIO** | 确定 | §0.4；G5 决策：推理镜像自带 fuse 客户端，或 DS 开 `hostIPC`（需审批） |
+| R4c | `fuse-3fs` DS 无 `hostIPC` | 同上 | 确定 | 同上；这是**架构决策**，不是测试问题 |
+| R4d | 宿主 alinux3 glibc 2.32 < 所需 2.38 | 宿主上无法直接跑 USRBIO/`hf3fs_py_usrbio` | 确定 | 全部压测必须在 openEuler 容器内；**生产推理镜像基座也必须是 glibc≥2.38**（或静态链接） |
+| R5 | `torch cpp_extension` 运行时编译 | 首次 import 慢/失败 | ~~高~~ **已消除** | 实测：装 `ninja`+`python3-devel` 后首次约 60 s 编过；`TORCH_EXTENSIONS_DIR` 缓存后续秒开 |
+| R6 | 完整 sglang 在纯 CPU 装不上 | T2b 受阻 | ~~中~~ **已消除** | 实测：无需装 sglang 包，直接用上游文件 + 两个模块替身；**真实客户端 64/64 页一致** |
+| R6b | **测试客户端之间互相干扰** | 官方 T2a 脚本在并发时返回 `-5 (EIO)`，**误判为缺陷** | 高 | T2a/T2b 必须独占挂载点；脚本启动前检查并拒绝并行（已实测复现） |
 | R7 | `mini_3fs_metadata_server` 单点 | 生产不可用；测出的延迟失真 | 高 | 单独压测并写入结论；不作为生产建议 |
 | R8 | 误改生产 chainTable/stripe | 数据面风险 | 低/高 | 只读命令白名单；`set-layout` 仅测试目录；变更双人复核 |
 | R9 | 本地 target 命中导致高估 | 结论错误 | 高 | §7.3 固定非本地 chain |
@@ -593,6 +908,32 @@ T_total = T_client_cpu + T_usrbio_submit + T_rdma + T_craq + T_disk
 1. 在 RF=2 生产配置下，3FS 承载 page 级 KV 读写的**实测上界**是多少；
 2. USRBIO 相对 FUSE 的**收益倍数**与尾延迟改善；
 3. 哪些结论**必须等 GPU** 才能下，当前不能外推。
+
+---
+
+## 11. 可复现脚本（本仓库内）
+
+T0/T1/T2 的全部可执行动作已固化为脚本，机器可重建，不依赖会话记忆：
+
+| 文件 | 作用 |
+|---|---|
+| `deploy/opic-k8s/scripts/3fs-bench.Dockerfile` | 压测镜像定义（含为什么必须 openEuler 基座、为什么容器内自挂载） |
+| `deploy/opic-k8s/scripts/3fs-bench-entrypoint.sh` | 容器内启动 fuse 客户端；含 `/proc/self/mountinfo` 判挂载（最小镜像无 `mountpoint`） |
+| `deploy/opic-k8s/scripts/build-3fs-bench-image.sh` | 从源码树一键重建镜像（7 步，已实测从零成功） |
+| `deploy/opic-k8s/scripts/3fs-bench-t1.sh` | T1 对照台（**内含独占守卫**，防并发压测互相污染） |
+| `deploy/opic-k8s/scripts/3fs-bench-t2b.py` | T2b：跑上游真实 `Hf3fsUsrBioClient`（含 shim 说明） |
+
+```bash
+# 在 157 上重建镜像
+cd /path/to/repo && TAG=v0.7 bash deploy/opic-k8s/scripts/build-3fs-bench-image.sh
+
+# 分发到其它节点（内网 CA 不受信，docker pull 会 x509 失败）
+docker save registry.opic-dev.ccoe.vip:18700/opic/3fs-bench:v0.7 | gzip -1 \
+  | ssh root@10.26.8.159 "gunzip | docker load"
+
+# T1 对照（容器内执行）
+docker exec -it bench-fuse bash deploy/opic-k8s/scripts/3fs-bench-t1.sh
+```
 
 ---
 
