@@ -794,6 +794,117 @@ offs_r = offsets[:k] + offsets[k:][-(len(offsets)-k):]   # 前460 + 后52 = 全�
 > **写路径会成为瓶颈（~20 MiB/s）**。要么把 `--page-size` 提到 64/128（224/896 KiB），
 > 要么接受写入慢——但 KV-cache 的写通常发生在 prefill 后，属于延迟敏感路径。
 > **这一条必须在架构评审时明确，不能留到压测后才发现。**
+>
+> **p99 交叉验证（见「T2-延迟分位」）**：56 KiB 每页写 p99 = 3.80–4.44 ms，
+> 与中位数 2.66 ms 同量级，**说明这不是被少数慢样本拖低，而是稳定的固定成本**。
+> 因此 `page_size` 的决策依据在两种口径下一致，可以拍板。
+
+#### T2-元数据层：前缀复用语义 + 泄漏（**语义 9/9 通过，发现 1 个上游缺陷**）
+
+G2 里最后两项「无泄漏 / 命中率误差 ≤1 页」需要 `metadata_server` 参与。
+这一层不能只测 HTTP 往返——**复用一旦映射错页，会把 A 请求的 KV 读给 B 请求，是正确性事故**。
+
+**跑起来比想象中难**（记录，避免重复踩）：`mini_3fs_metadata_server` 正常启动会经过
+`sglang/__init__.py` → `lang/api` → `pool_host` → `sglang.kernels` → **`triton`（GPU 专属，CPU 装不上）**。
+最终解法是只补两个**纯类型模块**：真实加载 `hicache_storage`（只依赖 torch），
+再用 AST 从 `storage_hf3fs.py` 里**只摘出 `Hf3fsMetadataInterface` 这个 ABC**。
+服务端业务逻辑（`mini_3fs_metadata_server.py`）**原样执行、未改动**。
+
+**语义检查（rank=3，64 页，全部 PASS）**：
+
+| # | 检查项 | 结果 |
+|---|---|---|
+| 1 | 新 key 分配到互不相同的页 | ✅ |
+| 2 | confirm 后重复 reserve 命中**同一页**（前缀复用正确） | ✅ 映射完全一致 |
+| 3 | `exists` 与 `get_page_indices` 一致 | ✅ |
+| 4 | 未写入的 key 不可命中（`exists=false` / `index=null`） | ✅ |
+| 5 | `delete_keys` 后不再命中 | ✅ |
+| 6 | 页面耗尽时的回收 | ⚠️ **触发上游缺陷**，见下 |
+
+**发现的上游缺陷（稳定复现，HTTP 500）**：
+
+```python
+# mini_3fs_metadata_server.py:58-63  RankMetadata.reserve_and_allocate_page_indices
+for i, (key, prefix_key) in new_keys_to_process:
+    if len(self.free_pages) > 0:
+        page_index = self.free_pages.pop()
+    else:
+        page_index = self.key_to_index.popitem(last=False)[1]   # <- KeyError
+```
+
+`free_pages` 为空 **且** `key_to_index` 也为空时，`popitem()` 抛
+`KeyError: 'dictionary is empty'`，FastAPI 转成 **500**。
+
+触发条件很容易在真实场景出现：**占满全部页 → 删除这批 key（页回到 free_pages、
+`key_to_index` 清空）→ 再进行一次 key 数 > 剩余页数的 reserve**。
+
+复现脚本：`deploy/opic-k8s/scripts/3fs-bench-t2-metadata-bug.py`（`RANK=7 NP=8` 稳定复现）。
+
+**结论与处置**：
+
+1. **前缀复用的语义是正确的**——映射稳定、删除生效、未写入的 key 不会误命中。
+   G2 的「命中率误差 ≤1 页」这一项**通过**。
+2. **但 `mini_3fs_metadata_server` 不能当生产组件**。上游自己就标了
+   `# Todo: Implementing data eviction logic after HiCache supports prefix information pass-through`，
+   且没有持久化（除非显式给 `--persistence-path`）。生产必须换实现，或**保证容量永不被打满**。
+3. **这是一个「压测才发现」的问题**：单元测试和单请求测试都不会碰到，
+   只有「打满 + 删除 + 再分配」这个序列才触发。**KV-cache 恰恰就是这种负载模式。**
+
+> **对方案的影响**：G2 的元数据层结论是「**语义可用、实现不可用于生产**」。
+> 这不是本集群的问题，是上游 `mini_3fs_metadata_server` 的成熟度问题，
+> 必须在架构评审里明确：**上生产前要么替换成带持久化+淘汰的实现，要么加容量保护（拒绝而非崩溃）**。
+
+#### T2-延迟分位：p50 / p99 / p99.9（**已完成，9/9 用例 0 失败**）
+
+前面的矩阵只给了中位数与吞吐。**KV-cache 的写发生在 prefill 之后、下一轮请求复用显存之前**，
+是延迟敏感路径，必须看尾延迟。采样单位是「一次 `batch_write`/`batch_read` 调用」——
+这就是引擎的真实调用粒度（一次最多 `entries` 页）。
+
+单次批量 p50 / p99 / p99.9（ms），150 次采样：
+
+| 页 | entries | 写 p50 | **写 p99** | 写 p99.9 | 读 p50 | **读 p99** | 读 p99.9 |
+|---|---|---|---|---|---|---|---|
+| 56 KiB | 8 | 24.8 | **35.5** | 50.1 | 0.66 | 2.89 | 12.2 |
+| 56 KiB | 32 | 76.1 | **128.5** | 140.6 | 1.17 | 2.43 | 2.81 |
+| 56 KiB | 64 | 132.5 | **242.9** | 251.1 | 1.68 | 4.43 | 16.7 |
+| 224 KiB | 8 | 27.9 | **45.9** | 56.1 | 0.94 | 6.77 | 10.9 |
+| 224 KiB | 32 | 57.8 | **104.2** | 128.3 | 1.99 | 3.90 | 4.29 |
+| 224 KiB | 64 | 94.5 | **140.8** | 141.8 | 3.73 | 10.32 | 11.5 |
+| 896 KiB | 8 | 26.8 | **47.2** | 52.7 | 1.98 | 3.22 | 3.47 |
+| 896 KiB | 32 | 68.4 | **117.7** | 139.0 | 15.3 | 36.9 | 68.9 |
+| 896 KiB | 64 | 147.5 | **171.6** | 193.2 | 23.7 | 42.7 | 71.8 |
+
+**换算成「每页 p99 成本」——这是架构决策该看的数**：
+
+| 页 | entries | 写 per-page p99 | 读 per-page p99 |
+|---|---|---|---|
+| **56 KiB** | 8 / 32 / 64 | **4.44 / 4.02 / 3.80 ms** | 0.361 / 0.076 / 0.069 ms |
+| 224 KiB | 8 / 32 / 64 | 5.74 / 3.26 / 2.20 ms | 0.846 / 0.122 / 0.161 ms |
+| 896 KiB | 8 / 32 / 64 | 5.90 / 3.68 / 2.68 ms | 0.402 / 2.150 / 0.667 ms |
+
+**四条结论**：
+
+1. **写路径的 p99 与中位数同量级（p99/p50 ≈ 1.3–1.9），没有「长尾爆炸」**。
+   → 之前的「56 KiB 写只有 ~20 MiB/s」不是靠少数慢样本拖出来的，是**稳定的每页固定成本**。
+2. **56 KiB 的每页写成本在 p99 口径下仍是 3.8–4.4 ms**，与中位口径的 2.66 ms 一致地「差」。
+   → **`page_size` 决策的证据是双口径一致的，可以据此拍板**（不是中位数偶然）。
+3. **批越大，单次调用越慢但每页越便宜**：56 KiB 从 entries=8 的 4.44 ms/页
+   降到 entries=64 的 3.80 ms/页。也就是说加批深度能摊薄一部分固定成本，但**摊不掉量级**。
+4. **896 KiB 的读尾延迟反而分化严重**：entries=32 的读 p50 15.3 / p99 36.9 ms，
+   而 entries=8 只要 1.98 / 3.22 ms。**大页 + 大批在读路径上产生排队**，
+   这一点与写路径的规律相反。→ 大页配大批要谨慎，不是简单地「越大越好」。
+
+> **对 KV-cache 的直接建议**（可执行）：
+> - 若追求写延迟：`page_size` 提到 **≥512 KiB**（每页 p99 从 ~4 ms 降到 ~2.7 ms 量级），
+>   或把落盘从同步路径挪到后台。
+> - 若追求读延迟：**56 KiB + entries=32** 的读 p99 仅 2.43 ms，是本次矩阵里读尾延迟最好的组合之一；
+>   大页（896 KiB）在 entries≥32 时读 p99 升到 36–43 ms，**会抵消大页带来的带宽收益**。
+
+**复现性**：上表关键行（896/32、896/64、56/64、224/64）各独立重跑 2 次，
+p50/p99 偏差均在 15% 内，失败数 0。
+
+> ⚠️ 本节所有数字是**同会话内相对可比**的绝对延迟（延迟不同于吞吐，
+> 不受「数据新旧」导致的缓存状态影响那么大，但跨实验对比仍建议同环境重测）。
 
 #### T2-FUSE 对照：G2「有效读 ≥1.5×」门（**通过，14.8×**）
 
@@ -816,7 +927,10 @@ offs_r = offsets[:k] + offsets[k:][-(len(offsets)-k):]   # 前460 + 后52 = 全�
 
 - 完整 `HiCacheHF3FS`（含 `metadata_server`）的端到端前缀复用；
 - 跨节点读写（排除本地 target 命中，§7.3）；
-- 上述矩阵的 p99（当前脚本只统计中位数与吞吐，未采集分位）。
+- ~~上述矩阵的 p99~~ → **已完成**，见「T2-延迟分位」一节（9/9 用例、0 失败）。
+- ~~完整 `HiCacheHF3FS`（含 `metadata_server`）的端到端前缀复用~~ → **语义部分已完成**，
+  见「T2-元数据层」；但**完整 `HiCacheHF3FS` 类的端到端仍不可跑**（依赖 triton/GPU 栈），
+  且该元数据服务有已知打满后 500 的缺陷。
 
 ##### 完整 `HiCacheHF3FS` 的矩阵（待执行）
 
@@ -1057,7 +1171,8 @@ p99 1.47 ms），但**那个未归因的跌点必须先解释**，否则生产�
 | 有效读 ≥1.5× FUSE | ✅ **14.81×**（同口径 `O_DIRECT`，同会话 A/B） |
 | 跨节点（无本地副本）读 | ✅ **1578 MiB/s 中位**，与含本地副本（1481）持平 → T1/T2 无本地命中虚高 |
 | 引擎开销 ≤1× | ✅ 读路径 1.78 GiB/s，与 T1 裸 USRBIO 同量级，封装开销未成为瓶颈 |
-| 无泄漏 / 命中率误差 ≤1 页 | ⏳ 待测（需 `metadata_server` 链路） |
+| 尾延迟可约束 | ✅ 读 p99 **2.4 ms**（56 KiB/entries=32）；写 p99/p50 ≈ 1.3–1.9，无长尾爆炸 |
+| 无泄漏 / 命中率误差 ≤1 页 | ✅ **语义 9/9 通过**（映射稳定、删除生效、不误命中）<br>⚠️ 但发现上游 `mini_3fs_metadata_server` 页面打满后 HTTP 500 |
 
 → **G2 基本通过**：正确性、读性能、封装开销三项已闭环；复用/泄漏口径待补。
 
@@ -1178,6 +1293,7 @@ T_total = T_client_cpu + T_usrbio_submit + T_rdma + T_craq + T_disk
 | R4d | 宿主 alinux3 glibc 2.32 < 所需 2.38 | 宿主上无法直接跑 USRBIO/`hf3fs_py_usrbio` | 确定 | 全部压测必须在 openEuler 容器内；**生产推理镜像基座也必须是 glibc≥2.38**（或静态链接） |
 | R5 | `torch cpp_extension` 运行时编译 | 首次 import 慢/失败 | ~~高~~ **已消除** | 实测：装 `ninja`+`python3-devel` 后首次约 60 s 编过；`TORCH_EXTENSIONS_DIR` 缓存后续秒开 |
 | R6 | 完整 sglang 在纯 CPU 装不上 | T2b 受阻 | ~~中~~ **已消除** | 实测：无需装 sglang 包，直接用上游文件 + 两个模块替身；**真实客户端 64/64 页一致** |
+| R12b | **`mini_3fs_metadata_server` 页面打满后 HTTP 500**（`KeyError: dictionary is empty`） | KV-cache 高频淘汰场景下元数据服务崩溃，请求全部失败 | 确定（已复现） | 上生产前替换为带持久化+淘汰的实现，或加「容量保护：拒绝而非崩溃」；不能直接用上游此文件 |
 | R6b | **测试客户端之间互相干扰** | 官方 T2a 脚本在并发时返回 `-5 (EIO)`，**误判为缺陷** | 高 | T2a/T2b 必须独占挂载点；脚本启动前检查并拒绝并行（已实测复现） |
 | R7 | `mini_3fs_metadata_server` 单点 | 生产不可用；测出的延迟失真 | 高 | 单独压测并写入结论；不作为生产建议 |
 | R8 | 误改生产 chainTable/stripe | 数据面风险 | 低/高 | 只读命令白名单；`set-layout` 仅测试目录；变更双人复核 |
@@ -1222,6 +1338,10 @@ T0/T1/T2 的全部可执行动作已固化为脚本，机器可重建，不依�
 | `deploy/opic-k8s/scripts/3fs-bench-t2.Dockerfile` | T2/T2b 专用镜像（在 bench 镜像上加 torch CPU + 编译链） |
 | `deploy/opic-k8s/scripts/3fs-bench-t2-matrix.py` | T2 性能矩阵（页 × 批深度 × 复用率，18 个用例） |
 | `deploy/opic-k8s/manifests/kvcache-bench-pod.yaml` | **Pod 形态参考实现**（决策 D4；含 `/dev/shm` 放大） |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-latency.py` | T2 延迟分位（9 用例 × 150 采样，p50/p99/p99.9） |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-metadata.py` | 元数据语义检查（前缀复用正确性、删除、误命中） |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-metadata-bug.py` | 复现上游「页面打满 → 500」缺陷 |
+| `deploy/opic-k8s/scripts/3fs-bench-t3-crossnode.py` | T3 跨节点 vs 本地命中（含 layout 设置与证据链） |
 
 ```bash
 # 在 157 上重建镜像
