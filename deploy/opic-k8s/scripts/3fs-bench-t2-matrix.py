@@ -10,7 +10,7 @@
 为什么不用 fio：fio 测的是裸块设备语义，测不出「引擎这一层的 batch 封装开销」
 （shared_memory 拷贝 + check() + ior 提交）。这里用真实客户端，才符合 G2 的口径。
 """
-import os, sys, time, statistics, json, types
+import os, sys, time, statistics, json, types, random
 
 SRC = "/src/python"
 BASE_MOD = f"{SRC}/sglang/srt/mem_cache/storage/hf3fs/hf3fs_client.py"
@@ -62,19 +62,24 @@ def run_case(page_bytes, entries, reuse_pct, tag):
 
         w_t, r_t = [], []
         for rnd in range(ROUNDS):
-            if reuse_pct > 0 and rnd > 0:
-                # 复用：只重读前 reuse% 的页，其余偏移轮换
-                k = int(len(offsets) * reuse_pct / 100)
-                offs_r = offsets[:k] + offsets[k:][-(len(offsets)-k):]
+            # 复用语义必须真的不同，否则这一维等于没测（曾犯过这个错：
+            # 原来的实现算出来的 offs_r 恒等于 offsets，导致 0% 与 90% 完全一样）。
+            # 正确做法：
+            #   reuse=0  -> 每轮都按随机排列读，模拟"无复用、每次碰不同页"
+            #   reuse=90 -> 每轮都读同一批偏移（前 90%），模拟"命中同一批 KV 页"
+            if reuse_pct > 0:
+                k = max(1, int(len(offsets) * reuse_pct / 100))
+                offs_r = offsets[:k]
             else:
-                offs_r = offsets
+                offs_r = list(offsets)
+                random.Random(rnd).shuffle(offs_r)
             t0 = time.perf_counter()
             wr = batched(cl.batch_write, offsets, pages)
             cl.flush()
             w_t.append((time.perf_counter() - t0) * 1000)
-            outs = [torch.zeros_like(p) for p in pages]
+            outs = [torch.zeros_like(p) for p in pages[:len(offs_r)]]
             t0 = time.perf_counter()
-            rr = batched(cl.batch_read, offs_r, outs[:len(offs_r)])
+            rr = batched(cl.batch_read, offs_r, outs)
             r_t.append((time.perf_counter() - t0) * 1000)
             assert all(x == page_bytes for x in wr), "写字节不符"
             assert all(x == page_bytes for x in rr), "读字节不符"
