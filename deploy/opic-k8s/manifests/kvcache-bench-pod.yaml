@@ -1,0 +1,104 @@
+# 3FS KV-cache 基准测试 Pod —— 按决策 D4：镜像自带 fuse 客户端，容器内自挂载。
+#
+# 为什么要这样写（不要"简化"成 hostPath 挂载）：
+#   USRBIO 要求 I/O 进程与 fuse daemon 共享 /dev/shm。集群的 fuse-3fs DS 没有 hostIPC，
+#   所以 hostPath 挂进来的 /mnt/3fs 无法做 USRBIO 注册（symlink 返回 EIO）。
+#   见 docs/opic-k8s/decisions.md D4 与测试方案 §0.4。
+#
+# 不要给 fuse-3fs DS 加 hostIPC —— 那会让所有 Pod 共用宿主 7.6GiB /dev/shm。
+#
+# 部署：
+#   kubectl create ns 3fs-bench --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -f kvcache-bench-pod.yaml
+#   kubectl -n 3fs-bench exec -it 3fs-bench -- bash
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: 3fs-bench
+  namespace: 3fs-bench
+  labels:
+    app: 3fs-bench
+spec:
+  restartPolicy: Never
+  # 每个 Pod 自挂一份 3FS，不做节点级共享
+  hostNetwork: false
+  containers:
+    - name: bench
+      image: registry.opic-dev.ccoe.vip:18700/opic/3fs-bench:v0.9
+      imagePullPolicy: IfNotPresent
+      # entrypoint 会自动启动 fuse 客户端并等待挂载完成，然后 exec 传入的命令
+      args: ["sleep", "infinity"]
+      env:
+        # mgmtd 用 ClusterIP 名不够稳定（NodePort 只在 master-03 稳），直接给 Endpoints IP
+        - name: FS3_MGMTD_ADDRS
+          value: "10.68.1.95,10.68.2.181"
+        - name: FS3_CLUSTER_ID
+          value: "containerized"
+        - name: FS3_MOUNT
+          value: "/mnt/3fs"
+      securityContext:
+        # 需要挂 FUSE + 访问 RDMA 设备；CAP_SYS_ADMIN 用于 mount
+        privileged: true
+      resources:
+        # 节点只有 4 vCPU 且 3FS 自身已占 ~78%，requests 必须很小才能调度。
+        # 压测时 fio 仍可吃满剩余 CPU；若要严格测量需先腾出节点。
+        requests:
+          cpu: "300m"
+          memory: "1Gi"
+        limits:
+          cpu: "4"
+          memory: "10Gi"
+      volumeMounts:
+        - name: token
+          mountPath: /etc/token
+          readOnly: true
+        # /dev/shm 必须显式放大：K8s 默认只有 64MiB，而 USRBIO 的 iov 是按
+        # bytes_per_page × entries × 2（读+写各一份）常驻在 shm 里的。
+        # 例：896KiB × 64 × 2 = 112MiB > 64MiB → 直接 SIGSEGV（实测会 core dump）。
+        # 经验值：按目标 page × entries × 2 再留 2 倍余量。
+        - name: dshm
+          mountPath: /dev/shm
+        # RDMA provider 与内核驱动强绑定，必须来自宿主，不能打进镜像
+        - name: ibverbs-providers
+          mountPath: /usr/lib64/libibverbs
+          readOnly: true
+        - name: ibverbs-conf
+          mountPath: /etc/libibverbs.d
+          readOnly: true
+        - name: erdma-lib
+          mountPath: /usr/lib64/liberdma.so.1.0.56.2
+          readOnly: true
+        - name: rdma-devices
+          mountPath: /dev/infiniband
+        - name: fuse-device
+          mountPath: /dev/fuse
+      # 注意：这里故意 *不* 挂 /mnt/3fs hostPath —— 那会破坏 USRBIO
+  volumes:
+    - name: dshm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 1Gi
+    - name: token
+      secret:
+        secretName: root-token-3fs
+    - name: ibverbs-providers
+      hostPath:
+        path: /usr/lib64/libibverbs
+        type: Directory
+    - name: ibverbs-conf
+      hostPath:
+        path: /etc/libibverbs.d
+        type: Directory
+    - name: erdma-lib
+      hostPath:
+        path: /usr/lib64/liberdma.so.1.0.56.2
+        type: File
+    - name: rdma-devices
+      hostPath:
+        path: /dev/infiniband
+        type: Directory
+    - name: fuse-device
+      hostPath:
+        path: /dev/fuse
+        type: CharDevice

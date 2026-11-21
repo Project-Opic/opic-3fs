@@ -100,3 +100,69 @@ CRD 作为独立 API 组，镜像与配置基线仍由本仓库提供，不放�
 - 镜像 `opic/3fs-operator:v0.1.1`（scratch 基础镜像，静态二进制，UID 65532）；157 到不了 `gcr.io`，
   构建方式见 operator 仓库 `docs/build.md`。
 
+---
+
+## D4 · 推理/训练负载用「镜像自带 fuse 客户端」接入 3FS，不给 fuse DS 开 hostIPC
+
+**结论**：需要使用 USRBIO 的工作负载（KV-cache、训练 checkpoint 等）在**自己的镜像里内置
+`hf3fs_fuse_main` + `libfuse3` + USRBIO 运行库**，容器内自挂载 3FS；**不**给 `fuse-3fs`
+DaemonSet 加 `hostIPC: true`。
+
+**背景**：USRBIO 的 iov 注册要求「发起 I/O 的进程」与「fuse daemon」共享同一个 `/dev/shm`
+命名空间。集群的 `fuse-3fs` DS 没有 `hostIPC`，其 `/dev/shm` 是 Pod 私有 tmpfs，因此任何通过
+hostPath（`/mnt/3fs`）或 CSI 挂载的 Pod **无法使用 USRBIO**（`symlink()` 返回 `EIO`，
+fuse 侧日志为 `bad lexical cast`）。两条可行路径只能二选一。
+
+**证据**
+
+| 维度 | 自带 fuse 客户端（本决策） | DS 开 `hostIPC`（未采纳） |
+|---|---|---|
+| 集群变更 | **零** | 改 DS → 三节点 fuse 滚动重启 |
+| 安全边界 | 各 Pod 独立 `/dev/shm` | **所有 Pod 共用宿主 `/dev/shm`**（7.6 GiB），可跨 Pod 读写对方 shm |
+| 容量耦合 | 每个 Pod 只占自己的 shm | 全局共享，一个泄漏拖垮全员 |
+| 镜像要求 | 基座 glibc ≥ 2.38（`libhf3fs_api_shared.so` 需要） | 无 |
+| 挂载数量 | 每 Pod 一份 fuse 客户端（多占内存/一个进程） | 复用节点上的 daemon |
+| 已有验证 | **已实测**（T1/T2 全部压测都跑在这个形态上） | 未做变更验证 |
+
+**实现契约**
+
+1. 基座必须是 **openEuler 24.03-LTS-SP1**（或任何 glibc ≥ 2.38 的发行版）；
+   alinux3（glibc 2.32）**不行**，`libhf3fs_api_shared.so` 最高需要 `GLIBC_2.38`。
+2. 镜像需含：`hf3fs_fuse_main`、`libfuse3.so.3`、`libhf3fs_api_shared.so` 及其 25 个运行时依赖、
+   `/etc/token/token`（挂 secret `root-token-3fs`）。
+3. 启动参数必须是 `--launcher_cfg <launcher.toml> --cfg <fuse_main.toml>
+   --launcher_config.cluster_id=<id> --launcher_config.client.io_worker.ibsocket.max_sge=1`。
+   **`max_sge=1` 不可省**：eRDMA 的 `attr.max_sge = 1`，默认 16 会 `InvalidConfig(4)`。
+4. 容器需要 `--privileged`（或精确到 `--device /dev/fuse --device /dev/infiniband` +
+   `CAP_SYS_ADMIN`）与 **宿主 RDMA provider**：
+   `/usr/lib64/libibverbs/`、`/etc/libibverbs.d/`、`liberdma.so.*` 必须从**宿主**挂入，
+   provider 与内核驱动版本强绑定，不能打进镜像。
+5. `mgmtd` 地址需可解析：容器内用 `--add-host mgmtd-3fs:<mgmtd-ip>`，
+   或把 mgmtd 暴露为可路由地址。
+6. **多副本部署时每 Pod 自挂一份**，不要试图共享宿主挂载点。
+7. **`/dev/shm` 必须显式放大**。K8s 默认只有 **64 MiB**，而 USRBIO 的 iov 按
+   `bytes_per_page × entries × 2`（读、写各一份）常驻 shm。实测 896 KiB × 64 × 2 = 112 MiB
+   超出 64 MiB 后进程直接 **SIGSEGV / core dump**（没有任何 Python 异常，极难排查）。
+   Pod 里必须挂一个 `emptyDir: {medium: Memory}` 到 `/dev/shm`，容量按目标 page × entries × 2
+   再留 2 倍余量。
+8. `fuse_main.toml` 里通常写死了 `mgmtd-3fs` 这类集群内主机名，推理 Pod 里**解析不了**。
+   entrypoint 必须把该行改写成 mgmtd 的 IP（参考实现已这么做）。
+
+**参考实现**：`deploy/opic-k8s/scripts/3fs-bench.Dockerfile`、
+`deploy/opic-k8s/scripts/3fs-bench-entrypoint.sh`、`deploy/opic-k8s/manifests/kvcache-bench-pod.yaml`
+（压测镜像即该形态，**已在 K8s Pod 内实测可用**）。
+
+**验证记录**
+
+- 2026-11-21（`3fs-bench` v0.9，ns `3fs-bench`，Pod 调度到 master-01）：容器内自挂载成功
+  `hf3fs.containerized 3.0T ... /mnt/3fs`，USRBIO 冒烟写 212 MiB/s，`import hf3fs_py_usrbio` 正常。
+- 同形态跑完 T2 矩阵 18/18 用例（页大小 × entries × 复用率），读 1.78–2.81 GiB/s。
+- 未开 `hostIPC`，集群侧零变更。
+
+**已知代价**
+
+- 每 Pod 多一个 fuse 客户端进程（实测 RSS 约百 MB 级，未精确计量）与一次冷启动挂载（约 10–20 s）；
+- 客户端会话、routing info 刷新由每个 Pod 各自维护，节点上会话数随 Pod 数线性增长。
+
+**重评条件**：Pod 数量增长到使 mgmtd/客户端会话成为瓶颈，或需要让「无法改镜像」的
+第三方负载也用 USRBIO 时，再评估 `hostIPC` 或 CSI + sidecar 方案。
