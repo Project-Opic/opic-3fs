@@ -30,7 +30,7 @@
    - **P1（生产基线）**：RF=2 下，3FS 能否满足 KV-cache 的带宽/延迟/复用要求 —— 直接实测。
    - **P2（单副本对照）**：RF=1 相比 RF=2 的写放大、尾延迟收益 —— **需独立小集群**，见 §8。
 
-### 0.1.1 已完成实测的三条硬结论（2026-11-21）
+### 0.1.1 已完成实测的硬结论（2026-11-21 ～ 11-22）
 
 1. **USRBIO 的价值在并发扩展，不在单次延迟**：4 KiB 随机读 qd=1 时 USRBIO 2 378 IOPS ≈ FUSE
    2 403 IOPS（无差异）；但 qd=32 时 **49.2 k vs 4 938，即 10.0×**，p99 1.47 ms vs 11.1 ms。
@@ -44,6 +44,9 @@
    这条数据通路是通的，不是纸面设计。
 5. **`df` 不能用来做容量判断**：清理后文件数已为 0、3FS 自身 `UsedSize` 回到 25.45 GiB，
    但 `df` 仍报 48.66 GiB used（差 23 GiB）。`df` 取的是底层 SSD 剩余，不是逻辑用量。
+6. **删除后的回收是固定 5 分钟宽限期，不是按数据量线性**（2026-11-22）：256 MiB / 1 GiB /
+   4 GiB 三档、文件数 256 / 1 024 / 4 096 全部 **318–319 s**。持续淘汰时 `UsedSize`
+   稳定在 `删除速率 × 5 min × RF` 的平台（实测 3.8 GiB/min → 40 GiB），**GC 不会追不上**。
 
 ### 0.2 本集群实测基线（2026-11-21，全部为本方案新增采集）
 
@@ -546,6 +549,7 @@ remove-chunks                   Usage: remove-chunks [... --do-remove]
 **对方案与运维的影响（重要）**：
 
 1. **压测必须预留「回收延迟」**，否则连续跑会把集群写满，误判为「3FS 空间不足」。
+   延迟的具体值已由 T1.4c 测清：**固定 5 分钟**（与数据量无关），平台高度可用公式预估。
    实测清理 5.6 GiB 测试数据后，`UsedSize` 在 2 分钟内完全没动。
 2. **容量告警不能用「剩余空间」单指标**，因为「文件已删但 chunk 未回收」和
    「真有数据」在指标上无法区分。需要 `gc-list` 的进度指标一起看。
@@ -572,13 +576,84 @@ remove-chunks                   Usage: remove-chunks [... --do-remove]
 
 1. **回收延迟约 5–6 分钟**（本次 2 GiB 规模）。**不是立即释放**，也没有线性速率——
    呈现台阶（5.00 → 4.00 → 3.46 → 0.00），与「按 inode 范围分批扫描回收」一致。
+   > **T1.4c 已修正这里的归因**：台阶与 inode 数量无关，真正的原因是固定的
+   > `gc_file_delay = 5 min`；不同批次的台阶来自每批各自的到期时间。
 2. **写入 2 GiB 使 `UsedSize` 增加 4 GiB** —— 再次独立印证 **RF=2 双写**
    （与 §T1.2 的 2.026 写放大一致，两条独立路径互相验证）。
 3. **回收完成时是「跳变到 0」而不是慢慢降**，说明 GC 以批为单位推进；
    这意味着**任何「按剩余空间算 ETA」的估算都会严重失真**。
 
-> 仍未闭环：GC 速率是否随数据规模线性变化（2 GiB 用 6 分钟，20 GiB 是否 60 分钟？），
-> 以及高淘汰率（KV-cache 典型场景）下 GC 能否跟上写入。需要单独的长时实验。
+#### T1.4c **回收时间是固定 5 分钟宽限期，与数据量、文件数都无关**（2026-11-22，已闭环）
+
+上一节的 2 GiB 观测留下了一个必须回答的问题：**2 GiB 用 6 分钟，那 20 GiB 是不是 60 分钟？**
+如果是，KV-cache 高淘汰场景就会累积大量「已删未回收」的空间。为此做了受控对照，把
+**字节数**和**文件数**分开：
+
+| 场景 | 文件数 | 单文件 | 客户端写入 | `UsedSize` 峰值 | 回收耗时 |
+|---|---|---|---|---|---|
+| pilot | 256 | 1 MiB | 256 MiB | 512 MiB | **319 s** |
+| A | 1 024 | 1 MiB | 1 GiB | 2 048 MiB | **319 s** |
+| B | 4 096 | 1 MiB | 4 GiB | 8 192 MiB | **319 s** |
+| C | 1 024 | 4 MiB | 4 GiB | 8 192 MiB | **318 s** |
+
+**数据量 16 倍、文件数 16 倍，回收时间完全一样。** 结论：回收耗时 = 固定宽限期 + 扫描/统计滞后，
+不是「按字节线性」也不是「按 inode 线性」。B 与 C 对比（同为 4 GiB，inode 4 096 vs 1 024）
+进一步排除了 inode 数量的影响。
+
+机制在源码里可以直接对上（`src/meta/base/Config.h:27`、`src/meta/components/GcManager.cc`）：
+
+- `gc_file_delay = 5_min`（默认值；线上 `meta-main-3fs` **没有**覆盖 `[server.gc]`，即用默认）；
+- 删除时把 inode 放进 GC 目录，条目名里嵌 **`now + delay`**（`GcManager.cc:231`）；
+- 扫描只处理时间戳早于 `now - delay` 的条目（`GcManager.cc:132`），`scan_interval = 200 ms`、
+  `scan_batch = 4 096`。
+
+所以宽限期是**从删除时刻**算，不是从写入时刻算，也与文件大小无关。
+
+**实测到的另一个量：清空速度很快。** B 场景从 `UsedSize = 8 192 MiB` 到 `0` 发生在
+相邻两次采样之间（≤15 s），即 **≥32 GiB/min**（采样粒度限制，只能给下界）。
+同期客户端写入速率是 80–132 MiB/s（≈4.7–7.7 GiB/min，`UsedSize` 侧 9–15 GiB/min）。
+→ **GC 清空速度高于本集群实测的任何写入速度**，不存在「删得比回收快」的问题。
+
+**可直接用于容量规划的公式**（替换上一节「预留回收窗口」这种模糊说法）：
+
+```
+稳态「已删未回收」上限 ≈ 删除速率（客户端字节/min） × 5 min × 2（RF=2）
+```
+
+例：持续淘汰 1 GiB/min 的 KV-cache → 常驻约 **10 GiB** 的待回收空间。
+在 3.0 TB 的集群上是 0.3%，不构成容量风险；按**峰值**规划即可，不需要为 GC 额外留大比例余量。
+
+**测量口径的两个坑**（本次踩到）：
+
+1. **`UsedSize` 是异步收敛的**。写入 256 MiB 后立即采样只报 250 MiB，15 s 后才到 512 MiB
+   （A 场景同理：+13 s 时 1 756 MiB，最终 2 048 MiB）。**任何「写完立刻减」的比值都会偏小**，
+   必须等收敛（本实验统一在删除后采样，此时已收敛）。
+2. **单次观测的回收时间有抖动**：8 MiB 的一次临时观测用了约 7 分钟，而受控的 4 个场景都在
+   318–319 s。抖动来自扫描位置与 60 s 的 fs-status 采集周期，**不要把单点当成 SLA**。
+
+**稳态验证：跨过宽限期之后是否形成平台？**（KV-cache 的真实形态是持续淘汰，不是一次性删除）
+
+上表的 4 个场景总时长都小于 5 分钟，只测到「累积」。再做一次持续 churn：每轮写 1 GiB
+并立即删除，共 28 轮（约 7.5 分钟），每轮采样一次：
+
+| 阶段 | 结果 |
+|---|---|
+| 前 20 轮 | `UsedSize` 线性上涨，每轮 +2 GiB（RF=2） |
+| **第 21–28 轮** | **稳定在 38.1–40.0 GiB（平台约 40 GiB），不再上涨** |
+| 停止写入后 | 每代按各自的 5 分钟到期逐批回落，**305 s 排空到 0** |
+
+预测值：删除速率 ≈ 28 GiB / 440 s = **3.82 GiB/min**（客户端字节），
+`3.82 × 5 min × 2 = 38.2 GiB`。实测平台 **40 GiB**，相差 **4.7%**（等效宽限期 5.24 min）。
+
+→ **两个结论**：
+
+1. **GC 能跟上**：持续 3.8 GiB/min 的淘汰下 `UsedSize` 形成平台而不是发散，
+   不存在「删得比回收快」的失控；
+2. **平台高度可预测**：`常驻待回收 ≈ 删除速率 × 5 min × RF`。3.8 GiB/min 对应 40 GiB；
+   即使 10 GiB/min 也只有约 100 GiB，在 3.0 TB 集群上是 3.3%。
+
+> 注意：这个平台是**逻辑占用**（`UsedSize`），对应物理 chunk 槽位；它不是「泄漏」，
+> 停止删除后必然回落。不要把它误判为容量异常。
 
 #### T1.4 容量口径陷阱（**实测发现，直接影响监控与容量规划**）
 
@@ -1299,36 +1374,124 @@ T_total = T_client_cpu + T_usrbio_submit + T_rdma + T_craq + T_disk
 
 ---
 
-## 8. RF=1 隔离实验（可选，需审批）
+## 8. RF=1 实验：重新评估（**结论：不在本集群执行**）
 
-### 8.1 为什么不能「热改」
+### 8.1 结论先行
 
-- `create-targets` 的语义是**为已存在的 target 补建 chunk 引擎**，不新建 chain、不改副本数
-  （已核对 `CreateTargets.cc`：请求里的 `chainId` 来自现有 routing info）；
-- 副本数 = chain 内 target 数，由 mgmtd 的 routing info 决定，**不是 chainTable 里的一个开关**；
-- 因此在本集群把 RF 从 2 降到 1，等价于**重建一套 chain/target**，会动生产数据面。
+**不建议在本集群做 RF=1 性能实验。** 三条理由，每条都可核查：
 
-**结论**：RF=1 不作为生产变更执行；只作为**独立小集群**的对照实验。
+1. **没有可用的 target**：96 个 target 全部在 48 条 2 副本 chain 上（`48 × 2 = 96`），
+   没有 orphan；两个数据盘（`nvme2n1` / `nvme3n1`）都已被生产 3FS 占用。
+2. **资源排不进去**：按生产实测的 requests 起一套最小集群需要 **18.4 GiB / 4.1 vCPU**，
+   而全集群空闲 requests 只有 **10.2 GiB / 2.9 vCPU**（实测，见 8.3）。
+3. **测出来也不可信**：唯一的空余盘 `nvme1n1` 挂着 PG/minio/nats/redis，
+   其余两块盘是生产 3FS 的数据盘。第二套 3FS 无论放哪，都与生产共享物理 NVMe，
+   吞吐/延迟无法归因（见 8.4）。
 
-### 8.2 方案 A（推荐）：独立 namespace 小集群
+RF=1 的**容量收益不需要实验**（结构性推导，且已被 RF=2 实测反证）；
+RF=1 的**吞吐收益**需要干净硬件，本集群给不了。
 
-| 项 | 配置 |
+### 8.2 为什么不能热改（源码 + 实测）
+
+| 事实 | 依据 |
 |---|---|
-| 隔离 | 独立 namespace（如 `3fs-rf1`）+ 独立 FDB + 独立 mgmtd/meta |
-| 存储 | 每节点 `/data/rf1/target{0,1}`（**loop 文件或目录**，各 100 GiB） |
-| 副本 | 3 chains × 1 target（每节点 1 个），RF=1 |
-| 组件 | 1 mgmtd + 1 meta + 3 storage + 1 fuse（够用即可） |
-| 资源预算 | 约 6–8 GiB RAM、4–6 vCPU；**与生产 3FS 共享物理盘，必须串行跑** |
-| 回滚 | `kubectl delete ns 3fs-rf1` + 删除 `/data/rf1` |
-| 风险 | 4C/15G 上再起一套控制面，可能触发生产 pod OOM；**必须在变更窗口执行并设 ResourceQuota** |
+| 当前 `ReplicaCount = 2` | `list-chain-tables`：`ChainTableId 1 / ChainCount 48 / ReplicaCount 2` |
+| 副本数 = chain 内 target 数 | `src/mgmtd/ops/SetChainsOperation.cc`：`makeChainInfo()` 每个 target 生成一条 `ChainTargetInfo` |
+| 96 个 target 全在 2-target chain 上，无 orphan | `list-targets` 96 行、`list-chains` 48 行；`96 = 48 × 2` |
+| 已有 target **不能**复用到新 chain | `checkChains()`：`ri.getTargets().contains(cti.targetId)` 直接报 `duplicated` |
+| `setChains` 是**增量插入**，不是整体替换 | `SetChainsOperation::handle` 只对 `newChains` 调用 `insertNewChain`；已存在 chain 走 `ensureChainNotChanged` |
+| **没有 `remove-chain`** | `help` 只有 `update-chain` / `rotate-*` / `shutdown-all-chains` / `remove-target` |
 
-**对照指标**：写放大（期望 ≈1.0）、4 KiB 写 IOPS、p99、顺序写带宽。
-**产出**：`RF=1 / RF=2` 的比值 + 置信区间；若资源不足则明确写「未执行」，**不得用理论值冒充实测**。
+需要说明的是，本镜像的 `admin_cli` **确实提供** `set-layout`、`create-targets`、
+`upload-chains`、`upload-chain-table`、`remove-target`。命令不缺，缺的是「可用的 target」——
+这不改变上面的约束。
 
-### 8.3 方案 B（不推荐，仅记录）
+**推论**：要建单副本 chain，必须引入**全新 target ID**；而新 target 要能被 storage 节点
+在某个 `disk-index` 上认领，本集群只有 `disk-index 0/1`，两个都已被生产 target 占用。
+即使强行插入 chain，**也没有命令能删掉它**——只能重建集群。这是「不做」的核心原因。
 
-在现有集群新建 chainTable 2，把测试目录 layout 指过去。**这不会改变副本数**（chain 仍是 2 副本），
-只能验证「layout 切换不影响正确性」，不能验证 RF=1。**不要把它写成 RF=1 实验**。
+### 8.3 资源可行性（实测 2026-11-22）
+
+每节点 `allocatable`：**4 CPU / 15 153 MiB**（`15516628Ki`）。当前 requests：
+
+| 节点 | requests CPU | requests 内存 | **空闲 CPU** | **空闲内存** |
+|---|---|---|---|---|
+| master-01 | 3135m (78%) | 12 205 Mi (80%) | **865m** | **2 948 Mi** |
+| master-02 | 2775m (69%) | 10 587 Mi (69%) | **1 225m** | **4 566 Mi** |
+| master-03 | 3175m (79%) | 12 263 Mi (80%) | **825m** | **2 890 Mi** |
+| **合计** | | | **2 915m** | **10 404 Mi** |
+
+按生产实测的 requests 起最小集群（3 storage + 1 meta + 1 mgmtd + 1 fuse + 3 FDB）：
+
+| 组件 | 数量 | requests 合计 |
+|---|---|---|
+| storage（生产同规格 1 CPU / 4 GiB） | 3 | 3 000m / 12 288 Mi |
+| fuse（300m / 2 GiB） | 1 | 300m / 2 048 Mi |
+| meta / mgmtd（250m / 512 Mi） | 2 | 500m / 1 024 Mi |
+| FDB 最小集（50m+50m / 1 GiB+128 Mi） | 3 | 300m / 3 456 Mi |
+| **合计** | **9** | **4 100m / 18 816 Mi** |
+
+→ 缺口 **1 185m / 8 412 Mi**，**按默认值无法调度**。
+
+压缩 requests 后（storage 500m/1 GiB、fuse 300m/1 GiB、FDB 50m/512 Mi）合计约
+**2 450m / 6 656 Mi**，可以排进去，但余量只剩 **465m / 3.7 GiB**。
+注意：**requests 排不进去不等于实际内存不够**——当前各节点实际内存占用 55%–65%、
+CPU 仅 3%–5%，真正卡住的是调度器看 requests。压 requests 能绕过调度，但
+这也意味着一旦压测时内存超限，会被 OOMKill 且没有余量兜底。
+
+### 8.4 磁盘：没有「干净盘」
+
+| 设备 | 容量 | 挂载 | 现状 |
+|---|---|---|---|
+| `nvme0n1` | 100G | `/` `/boot/efi` | 系统盘 |
+| `nvme1n1` | 500G | `/data` | minio / nats / pg / redis（12G used） |
+| `nvme2n1` | 500G | `/mnt/data0` | **生产 3FS**（14G used，engine 预分配 9.6G） |
+| `nvme3n1` | 500G | `/mnt/data1` | **生产 3FS**（13G used） |
+
+三条可用路径都与生产共享物理设备：
+
+- 用 `data0/data1` → 与生产 3FS 抢同一块 NVMe，**写放大仍可测**（比值不受争用影响），
+  但**吞吐/延迟不可归因**；
+- 用 `/data` 上的 loop 文件 → 与 PG/minio 抢，且 loop 引入额外一层，数字更不能直接引用；
+- 不接受共享 → 需要新硬件。
+
+### 8.5 RF=1 到底能确定什么
+
+| 问题 | 能否回答 | 依据 |
+|---|---|---|
+| RF=1 省多少容量 / SSD 磨损 | **能（推导值）** | 放大倍数由 `ReplicaCount` 决定；RF=2 实测 **2.026** 已把因果链验证，RF=1 应为 **≈1.0**。标注为推导值，不是实测 |
+| RF=1 省多少客户端带宽 | **不能，且大概率很少** | 副本由 storage 侧写，客户端只发一份；省的是后端网络与磁盘 |
+| RF=1 写吞吐/延迟提升多少 | **不能** | 需要干净硬件；本集群所有盘共享 |
+| RF=1 会不会改变「删除延迟回收」 | **不会** | GC 是 meta 侧 5 分钟宽限期（见 T1.4b），与副本数无关 |
+
+**建议**：RF=1 的容量口径直接按 1.0 规划（并注明是推导值）。若 RF=1 进入选型，
+需要在独立硬件上做一次吞吐对照，而不是在本集群。
+
+### 8.6 若将来仍要执行：变更清单与前置条件
+
+**前置（缺一不可）**：
+
+1. **独立 3 节点 + 每节点至少 1 块空闲 NVMe**（不能与生产 3FS/PG 共享），或独立小集群；
+2. 独立 namespace + **独立 FDB**（不复用生产的 FDB，避免 `cluster_id` 混淆与误操作）；
+3. `ResourceQuota` 限定上限，防止压测把生产 pod 挤 OOM；
+4. 变更窗口内串行执行，压测期间**暂停生产侧压测**。
+
+**若只做功能验证（不宣称性能）**：还需要给 storage 增加一个 `disk-index`（改
+`target_paths` 并滚动重启 storage），这本身是**生产中断风险**，且插入的 chain
+没有删除命令（见 8.2），属于不可逆变更 → **不建议**。
+
+**指标口径**（无论在哪做）：
+
+- 写放大 = `UsedSize` 增量 ÷ 客户端写入字节；**必须等 `UsedSize` 收敛**
+  （实测写入后 15 s 仍在变：256 MiB 写入时先报 250 MiB，15 s 后才到 512 MiB）；
+- 吞吐/延迟同时记录 `node_disk_*`，证明没有其他负载干扰；
+- RF=1 期望放大 ≈1.0，RF=2 实测 2.026 —— 两者用**同一脚本、同一页大小**对照。
+
+### 8.7 方案 B 为什么不算 RF=1
+
+在现有集群新建 chainTable 2，把测试目录 layout 指过去：**这不会改变副本数**。
+`upload-chain-table` 只能引用已存在的 chain，而全部 48 条 chain 都是 2 target。
+它只能验证「layout 切换不破坏正确性」，不能验证 RF=1。**不要把它写成 RF=1 实验。**
 
 ---
 
@@ -1353,7 +1516,7 @@ T_total = T_client_cpu + T_usrbio_submit + T_rdma + T_craq + T_disk
 | R10 | RF=1 小集群资源不足 | 对照实验做不了 | 中 | 变更窗口 + ResourceQuota；做不了就写「未执行」 |
 | R11 | 测试文件残留 | 占满 3 TiB | 中 | run-id 目录 + 结束清理 + **用 `list-targets` 的 `UsedSize` 校验**（`df` 口径不准，见 T1.4） |
 | R11b | **`df` 与真实逻辑用量不一致**（实测差 23 GiB） | 容量告警误报、清理校验失真 | 确定 | §T1.4：容量规划/告警一律用 `UsedSize` 或 exporter 指标，禁用 `df` |
-| R11c | **删除后不立即回收**（实测 2 GiB 需 ~6 min，且是跳变） | 连续压测把集群写满、误判为容量不足；高淘汰率场景持续「看起来没空间」 | 确定 | §T1.4b：压测预留回收窗口；容量按**峰值**规划；告警需结合 `gc-list` 进度，不能只看剩余空间 |
+| R11c | **删除后不立即回收**：固定 5 min 宽限期（实测 318–319 s，与数据量/文件数无关） | 连续压测把集群写满、误判为容量不足；高淘汰率场景持续「看起来没空间」 | 确定，机制已查明 | §T1.4c：稳态平台 ≈ `删除速率 × 5 min × RF`（实测 3.8 GiB/min → 40 GiB 平台）；容量按该平台规划；告警用 `UsedSize`/exporter，不用 `df` |
 | R12 | 代理/镜像拉取不稳定 | 工具链构建中断 | 中 | 全部走 `http://10.26.8.196:13228`；产物落本地缓存 |
 
 ---
@@ -1396,13 +1559,16 @@ T0/T1/T2 的全部可执行动作已固化为脚本，机器可重建，不依�
 | `deploy/opic-k8s/scripts/sglang-patches/` | **上游缺陷的最小补丁**（生成脚本、说明、验证方式） |
 | `deploy/opic-k8s/scripts/3fs-bench-t2-metadata-fix-test.py` | 补丁验证（6 场景 29 项，含原版对照） |
 | `deploy/opic-k8s/scripts/3fs-bench-t3-crossnode.py` | T3 跨节点 vs 本地命中（含 layout 设置与证据链） |
+| `deploy/opic-k8s/scripts/3fs-bench-gc-write.py` | GC 实验的文件写入/删除（`O_DIRECT` + 逐文件 `fsync`；**独立控制文件数与单文件大小**） |
+| `deploy/opic-k8s/scripts/3fs-bench-gc-reclaim.sh` | GC 回收时间对照（pilot/A/B/C + 瞬态 churn，每 15 s 采样 `UsedSize`） |
+| `deploy/opic-k8s/scripts/3fs-bench-gc-churn.sh` | 稳态 churn（跨过 5 min 宽限期，看 `UsedSize` 是平台还是继续涨） |
 
 ```bash
 # 在 157 上重建镜像
-cd /path/to/repo && TAG=v0.7 bash deploy/opic-k8s/scripts/build-3fs-bench-image.sh
+cd /path/to/repo && TAG=v0.9 bash deploy/opic-k8s/scripts/build-3fs-bench-image.sh
 
 # 分发到其它节点（内网 CA 不受信，docker pull 会 x509 失败）
-docker save registry.opic-dev.ccoe.vip:18700/opic/3fs-bench:v0.7 | gzip -1 \
+docker save registry.opic-dev.ccoe.vip:18700/opic/3fs-bench:v0.9 | gzip -1 \
   | ssh root@10.26.8.159 "gunzip | docker load"
 
 # T1 对照（容器内执行）
