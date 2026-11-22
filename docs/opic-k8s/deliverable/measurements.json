@@ -958,5 +958,136 @@
       "sla_argument_caveat": "『KV SLA 要求不高』成立的是『可回退重算』，不成立的是『故障时无放大效应』—— 单 target 故障会让 1/3 流量集中回源到 GPU"
     },
     "recommendation": "不做整体 RF=1；改用分层：热点/长上下文用 RF=2，可重建的低价值 KV 用 RF=1 单独 chainTable + 独立 target/盘"
+  },
+  "tiering_cold_hot": {
+    "date": "2026-11-22",
+    "status": "已执行（2 链试点 -> 24 链铺开）",
+    "config": {
+      "hot": {
+        "chain_table": 1,
+        "replica": 2,
+        "chains": 48,
+        "path": "/mnt/3fs/kvhot"
+      },
+      "cold": {
+        "chain_table": 3,
+        "replica": 1,
+        "chains": 24,
+        "path": "/mnt/3fs/kvcold"
+      },
+      "page_kib": 896,
+      "entries": 8,
+      "pages_per_client": 256
+    },
+    "verified": {
+      "cold_used_size": "每 target 32 MiB（64 MiB / 2 链，单副本仅 HEAD）",
+      "hot_used_size": "每 target 67 MiB（HEAD+TAIL 各一份，RF=2 双写）",
+      "conclusion": "分层生效：冷层单副本、热层双副本，存储侧 UsedSize 可直接观测"
+    },
+    "write_mibs_cold_vs_hot": {
+      "note": "冷层 24 链 vs 热层 48 链，扫并发度",
+      "columns": [
+        "jobs",
+        "cold",
+        "hot",
+        "ratio"
+      ],
+      "rows": [
+        [
+          1,
+          338.4,
+          154.7,
+          2.19
+        ],
+        [
+          2,
+          594.4,
+          237.2,
+          2.51
+        ],
+        [
+          4,
+          774.8,
+          408.2,
+          1.9
+        ],
+        [
+          8,
+          780.3,
+          572.2,
+          1.36
+        ],
+        [
+          16,
+          709.2,
+          563.6,
+          1.26
+        ],
+        [
+          32,
+          602.2,
+          534.1,
+          1.13
+        ]
+      ]
+    },
+    "read_mibs_cold_vs_hot": {
+      "columns": [
+        "jobs",
+        "cold",
+        "hot",
+        "ratio"
+      ],
+      "rows": [
+        [
+          1,
+          1550.4,
+          1581.1,
+          0.98
+        ],
+        [
+          2,
+          1599.5,
+          1604.4,
+          1.0
+        ],
+        [
+          4,
+          1499.9,
+          1447.6,
+          1.04
+        ],
+        [
+          8,
+          1454.7,
+          1510.8,
+          0.96
+        ],
+        [
+          16,
+          1446.5,
+          1469.8,
+          0.98
+        ],
+        [
+          32,
+          1436.2,
+          1440.5,
+          1.0
+        ]
+      ]
+    },
+    "key_findings": {
+      "write_cold_faster": "冷层在所有并发度下写都更快（1.13-2.51x），峰值 780.3 vs 572.2 MiB/s（+36%）",
+      "write_why": "RF=1 少一次 HEAD->TAIL forward 与一次 checksum 校验（StorageOperator.cc:449-485）",
+      "read_same": "读比 0.96-1.04x，基本持平 —— 读只访问一个副本，副本数不影响读",
+      "chain_count_matters": "**关键**：冷层链数必须与负载并发匹配。仅 2 链时冷层写只有 517 MiB/s（高并发下反被热层超过）；铺开到 24 链后升到 780 MiB/s（+48%）",
+      "pilot_error": "首次只测 jobs=16 得出『冷层反而慢 18%』，实为链数差异（冷2 vs 热48）导致分布宽度不同，不是副本数影响"
+    },
+    "recommendation": {
+      "cold_chain_count": "冷链数 >= 预期并发 client 数，建议至少 24（每节点 8）",
+      "hot_keep_rf2": "热层保持 RF=2，写性能损失约 26-50% 换来单节点故障保护",
+      "cold_rf1_win": "冷层 RF=1 写快 1.13-2.51x，且省一半容量与磨损"
+    }
   }
 }
