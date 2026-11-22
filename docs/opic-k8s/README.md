@@ -16,6 +16,8 @@
 | [`upstream-sync.md`](upstream-sync.md) | 上游 `deepseek-ai/3FS` 同步流程：体检脚本、rebase、补丁、重编、tag 策略、冲突预期 |
 | [`kvcache-3fs-conclusion.md`](kvcache-3fs-conclusion.md) | **3FS 承载 KV-cache 的结论与建议**（面向决策）：能不能用、USRBIO 接入这个唯一硬约束、page 尺寸的单位修正、三个反直觉的运维事实、未验证边界 |
 | [`kvcache-3fs-e2e-test-plan.md`](kvcache-3fs-e2e-test-plan.md) | 上述结论的**技术方案与全部实测数据**：分层矩阵 T0–T4、决策门、归因框架、风险表、复现脚本 |
+| [`kvcache-3fs-validation-report.md`](kvcache-3fs-validation-report.md) | **本次验证的完整交付报告**（**专家评审 / 新人培训 / 投产交付**）：软硬件环境、方案要点、24 个案例设计、执行脚本与步骤、8 张实测图、缺陷与方法学教训、投产检查表、新人复现指南 |
+| [`deliverable/`](deliverable/) | 交付数据资产：`measurements.json`（**所有数字的唯一来源**）、`figs/*.svg`（8 张矢量图）、`kvcache-3fs-measurements.xlsx`（13 个工作表，评审用） |
 
 `.md` 是事实源，`.html` 是同内容的单文件离线版（固定侧栏目录 + scrollspy + 打印样式），
 适合培训投屏与内网分发。

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="450" viewBox="0 0 820 450">
+<rect width="820" height="450" fill="#ffffff"/>
+<text x="28" y="36" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="19" font-weight="700" fill="#17212f">写机制的归因：瓶颈是「每个 iov 的提交成本」，不是页大小</text>
+<text x="28" y="58" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="12.5" fill="#5b6b7e">固定 56 KiB 页、28 MiB 总量，只改「每 K 页合并成 1 个 iov」</text>
+<line x1="96.0" y1="372.0" x2="600.0" y2="372.0" stroke="#c7d3e0" stroke-width="1.4" stroke-linecap="butt"/>
+<line x1="96.0" y1="96.0" x2="96.0" y2="372.0" stroke="#c7d3e0" stroke-width="1.4" stroke-linecap="butt"/>
+<line x1="96.0" y1="372.0" x2="600.0" y2="372.0" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="87.0" y="376.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">0</text>
+<line x1="96.0" y1="316.8" x2="600.0" y2="316.8" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="87.0" y="320.8" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">50</text>
+<line x1="96.0" y1="261.6" x2="600.0" y2="261.6" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="87.0" y="265.6" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">100</text>
+<line x1="96.0" y1="206.4" x2="600.0" y2="206.4" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="87.0" y="210.4" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">150</text>
+<line x1="96.0" y1="151.2" x2="600.0" y2="151.2" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="87.0" y="155.2" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">200</text>
+<line x1="96.0" y1="96.0" x2="600.0" y2="96.0" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="87.0" y="100.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">250</text>
+<line x1="96.0" y1="372.0" x2="96.0" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="96.0" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">1</text>
+<line x1="180.0" y1="372.0" x2="180.0" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="180.0" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">2</text>
+<line x1="264.0" y1="372.0" x2="264.0" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="264.0" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">4</text>
+<line x1="348.0" y1="372.0" x2="348.0" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="348.0" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">8</text>
+<line x1="432.0" y1="372.0" x2="432.0" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="432.0" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">16</text>
+<line x1="516.0" y1="372.0" x2="516.0" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="516.0" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">32</text>
+<line x1="600.0" y1="372.0" x2="600.0" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="600.0" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">64</text>
+<text x="348.0" y="414.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="12" fill="#5b6b7e" text-anchor="middle" font-weight="400">K = 每个 iov 合并的页数（对数刻度）</text>
+<text x="38.0" y="234.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="12" fill="#5b6b7e" text-anchor="middle" font-weight="400" transform="rotate(-90 38.0 234.0)">写带宽 MiB/s</text>
+<text x="96.0" y="339.5" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="10.5" fill="#0b66c3" text-anchor="middle" font-weight="600">19.5</text>
+<text x="96.0" y="370.5" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="9.5" fill="#5b6b7e" text-anchor="middle" font-weight="400">512 iov</text>
+<text x="180.0" y="317.9" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="10.5" fill="#0b66c3" text-anchor="middle" font-weight="600">39</text>
+<text x="180.0" y="348.9" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="9.5" fill="#5b6b7e" text-anchor="middle" font-weight="400">256 iov</text>
+<text x="264.0" y="286.8" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="10.5" fill="#0b66c3" text-anchor="middle" font-weight="600">67.2</text>
+<text x="264.0" y="317.8" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="9.5" fill="#5b6b7e" text-anchor="middle" font-weight="400">128 iov</text>
+<text x="348.0" y="249.1" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="10.5" fill="#0b66c3" text-anchor="middle" font-weight="600">101.4</text>
+<text x="348.0" y="280.1" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="9.5" fill="#5b6b7e" text-anchor="middle" font-weight="400">64 iov</text>
+<text x="432.0" y="198.7" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="10.5" fill="#0b66c3" text-anchor="middle" font-weight="600">147</text>
+<text x="432.0" y="229.7" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="9.5" fill="#5b6b7e" text-anchor="middle" font-weight="400">32 iov</text>
+<text x="516.0" y="164.5" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="10.5" fill="#0b66c3" text-anchor="middle" font-weight="600">178</text>
+<text x="516.0" y="195.5" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="9.5" fill="#5b6b7e" text-anchor="middle" font-weight="400">16 iov</text>
+<text x="600.0" y="112.8" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="10.5" fill="#0b66c3" text-anchor="middle" font-weight="600">224.8</text>
+<text x="600.0" y="143.8" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="9.5" fill="#5b6b7e" text-anchor="middle" font-weight="400">8 iov</text>
+<polyline points="96.0,350.5 180.0,328.9 264.0,297.8 348.0,260.1 432.0,209.7 516.0,175.5 600.0,123.8" fill="none" stroke="#0b66c3" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="96.0" cy="350.5" r="3.6" fill="#0b66c3" stroke="#fff" stroke-width="1.6"/>
+<circle cx="180.0" cy="328.9" r="3.6" fill="#0b66c3" stroke="#fff" stroke-width="1.6"/>
+<circle cx="264.0" cy="297.8" r="3.6" fill="#0b66c3" stroke="#fff" stroke-width="1.6"/>
+<circle cx="348.0" cy="260.1" r="3.6" fill="#0b66c3" stroke="#fff" stroke-width="1.6"/>
+<circle cx="432.0" cy="209.7" r="3.6" fill="#0b66c3" stroke="#fff" stroke-width="1.6"/>
+<circle cx="516.0" cy="175.5" r="3.6" fill="#0b66c3" stroke="#fff" stroke-width="1.6"/>
+<circle cx="600.0" cy="123.8" r="3.6" fill="#0b66c3" stroke="#fff" stroke-width="1.6"/>
+<rect x="596.0" y="118.0" width="200.0" height="96.0" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
+<text x="610.0" y="142.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="12.5" fill="#047857" text-anchor="start" font-weight="700">K=64：224.8 MiB/s</text>
+<text x="610.0" y="164.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11.5" fill="#047857" text-anchor="start" font-weight="400">= 11.5× 于逐页提交</text>
+<text x="610.0" y="190.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11.5" fill="#5b6b7e" text-anchor="start" font-weight="400">线性于 1/iov 数</text>
+<text x="610.0" y="206.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="start" font-weight="400">→ 每 iov 有固定提交成本</text>
+</svg>

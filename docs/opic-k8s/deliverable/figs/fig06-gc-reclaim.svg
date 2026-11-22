@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="460" viewBox="0 0 880 460">
+<rect width="880" height="460" fill="#ffffff"/>
+<text x="28" y="36" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="19" font-weight="700" fill="#17212f">删除不等于回收：固定 5 分钟宽限期，与数据量无关</text>
+<text x="28" y="58" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="12.5" fill="#5b6b7e">受控对照 + 稳态 churn（服务端 gc_file_delay = 5 min）</text>
+<line x1="110.0" y1="372.0" x2="520.0" y2="372.0" stroke="#c7d3e0" stroke-width="1.4" stroke-linecap="butt"/>
+<line x1="110.0" y1="96.0" x2="110.0" y2="372.0" stroke="#c7d3e0" stroke-width="1.4" stroke-linecap="butt"/>
+<line x1="110.0" y1="372.0" x2="520.0" y2="372.0" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="101.0" y="376.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">0</text>
+<line x1="110.0" y1="303.0" x2="520.0" y2="303.0" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="101.0" y="307.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">100</text>
+<line x1="110.0" y1="234.0" x2="520.0" y2="234.0" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="101.0" y="238.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">200</text>
+<line x1="110.0" y1="165.0" x2="520.0" y2="165.0" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="101.0" y="169.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">300</text>
+<line x1="110.0" y1="96.0" x2="520.0" y2="96.0" stroke="#eef2f7" stroke-width="1" stroke-linecap="butt"/>
+<text x="101.0" y="100.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="end" font-weight="400">400</text>
+<line x1="161.2" y1="372.0" x2="161.2" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="161.2" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">0.25 GiB</text>
+<text x="161.2" y="406.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">256 文件</text>
+<line x1="263.8" y1="372.0" x2="263.8" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="263.8" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">1 GiB</text>
+<text x="263.8" y="406.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">1024 文件</text>
+<line x1="366.2" y1="372.0" x2="366.2" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="366.2" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">4 GiB</text>
+<text x="366.2" y="406.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">4096 文件</text>
+<line x1="468.8" y1="372.0" x2="468.8" y2="377.0" stroke="#c7d3e0" stroke-width="1" stroke-linecap="butt"/>
+<text x="468.8" y="392.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">4 GiB</text>
+<text x="468.8" y="406.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="middle" font-weight="400">1024 文件</text>
+<text x="52.0" y="234.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="12" fill="#5b6b7e" text-anchor="middle" font-weight="400" transform="rotate(-90 52.0 234.0)">回收耗时 s</text>
+<rect x="134.6" y="151.9" width="53.3" height="220.1" rx="3" fill="#0b3d6b" stroke="none" stroke-width="1"/>
+<text x="161.2" y="143.9" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11.5" fill="#17212f" text-anchor="middle" font-weight="700">319</text>
+<rect x="237.1" y="151.9" width="53.3" height="220.1" rx="3" fill="#0b3d6b" stroke="none" stroke-width="1"/>
+<text x="263.8" y="143.9" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11.5" fill="#17212f" text-anchor="middle" font-weight="700">319</text>
+<rect x="339.6" y="151.9" width="53.3" height="220.1" rx="3" fill="#0b3d6b" stroke="none" stroke-width="1"/>
+<text x="366.2" y="143.9" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11.5" fill="#17212f" text-anchor="middle" font-weight="700">319</text>
+<rect x="442.1" y="152.6" width="53.3" height="219.4" rx="3" fill="#0b3d6b" stroke="none" stroke-width="1"/>
+<text x="468.8" y="144.6" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11.5" fill="#17212f" text-anchor="middle" font-weight="700">318</text>
+<line x1="110.0" y1="165.0" x2="520.0" y2="165.0" stroke="#b45309" stroke-width="1.8" stroke-linecap="butt" stroke-dasharray="6 5"/>
+<text x="516.0" y="157.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#b45309" text-anchor="end" font-weight="400">300 s = 5 min 宽限期</text>
+<rect x="548.0" y="112.0" width="300.0" height="122.0" rx="8" fill="#f4f8fc" stroke="#d7e5f5" stroke-width="1"/>
+<text x="562.0" y="136.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="12.5" fill="#17212f" text-anchor="start" font-weight="700">稳态 churn（持续写+删）</text>
+<text x="562.0" y="158.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="start" font-weight="400">3.82 GiB/min × 5 min × RF2</text>
+<text x="562.0" y="180.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="start" font-weight="400">预测 38.2 GiB</text>
+<text x="562.0" y="202.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="12" fill="#047857" text-anchor="start" font-weight="700">实测 38.1–40.0 GiB</text>
+<text x="562.0" y="222.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#047857" text-anchor="start" font-weight="400">误差 4.7% → GC 跟得上</text>
+<text x="548.0" y="264.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11.5" fill="#17212f" text-anchor="start" font-weight="700">容量公式：</text>
+<text x="548.0" y="286.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11.5" fill="#17212f" text-anchor="start" font-weight="400">常驻待回收 ≈ 删除速率 × 5 min × RF</text>
+<text x="548.0" y="312.0" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif" font-size="11" fill="#5b6b7e" text-anchor="start" font-weight="400">停止后 305 s 排空</text>
+</svg>
