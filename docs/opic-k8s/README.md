@@ -14,7 +14,7 @@
 | [`decisions.md`](decisions.md) | 架构决策记录：为何不融合 fork 的 `super/` 构建、为何不引入 Aliyun 3FS operator CRD、day-2 自动化为何独立成仓 |
 | [`upgrade-runbook.md`](upgrade-runbook.md) / [`.html`](upgrade-runbook.html) | 升级窗口执行手册：时间线、门禁、operator/helm 两条路径、中止判据、回滚、实测基线、记录模板 |
 | [`upstream-sync.md`](upstream-sync.md) | 上游 `deepseek-ai/3FS` 同步流程：体检脚本、rebase、补丁、重编、tag 策略、冲突预期 |
-| [`kvcache-3fs-conclusion.md`](kvcache-3fs-conclusion.md) | **3FS 承载 KV-cache 的结论与建议**（面向决策）：能不能用、两个必须先定的决策、三个反直觉的运维事实、未验证边界 |
+| [`kvcache-3fs-conclusion.md`](kvcache-3fs-conclusion.md) | **3FS 承载 KV-cache 的结论与建议**（面向决策）：能不能用、USRBIO 接入这个唯一硬约束、page 尺寸的单位修正、三个反直觉的运维事实、未验证边界 |
 | [`kvcache-3fs-e2e-test-plan.md`](kvcache-3fs-e2e-test-plan.md) | 上述结论的**技术方案与全部实测数据**：分层矩阵 T0–T4、决策门、归因框架、风险表、复现脚本 |
 
 `.md` 是事实源，`.html` 是同内容的单文件离线版（固定侧栏目录 + scrollspy + 打印样式），
