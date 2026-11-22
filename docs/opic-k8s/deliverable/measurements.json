@@ -6,19 +6,53 @@
     "targets": 96,
     "chains": 48,
     "replication_factor": 2,
-    "window": ["2026-11-21", "2026-11-22"],
+    "window": [
+      "2026-11-21",
+      "2026-11-22"
+    ],
     "note": "本文件是图表与交付文档的唯一数字来源。任何文档中的实测值都应能在此找到。"
   },
-
   "environment": {
     "nodes": [
-      {"name": "master-01", "ip": "10.0.0.59", "role": "control+worker", "vcpu": 4, "mem_gib": 15, "os": "Alibaba Cloud Linux 3.2104 U12.2", "kernel": "5.10.134-19.202.al8.x86_64"},
-      {"name": "master-02", "ip": "10.0.0.60", "role": "control+worker", "vcpu": 4, "mem_gib": 15, "os": "Alibaba Cloud Linux 3.2104 U12.2", "kernel": "5.10.134-19.202.al8.x86_64"},
-      {"name": "master-03", "ip": "10.0.0.61", "role": "control+worker", "vcpu": 4, "mem_gib": 15, "os": "Alibaba Cloud Linux 3.2104 U12.2", "kernel": "5.10.134-19.202.al8.x86_64"}
+      {
+        "name": "master-01",
+        "ip": "10.0.0.59",
+        "role": "control+worker",
+        "vcpu": 4,
+        "mem_gib": 15,
+        "os": "Alibaba Cloud Linux 3.2104 U12.2",
+        "kernel": "5.10.134-19.202.al8.x86_64"
+      },
+      {
+        "name": "master-02",
+        "ip": "10.0.0.60",
+        "role": "control+worker",
+        "vcpu": 4,
+        "mem_gib": 15,
+        "os": "Alibaba Cloud Linux 3.2104 U12.2",
+        "kernel": "5.10.134-19.202.al8.x86_64"
+      },
+      {
+        "name": "master-03",
+        "ip": "10.0.0.61",
+        "role": "control+worker",
+        "vcpu": 4,
+        "mem_gib": 15,
+        "os": "Alibaba Cloud Linux 3.2104 U12.2",
+        "kernel": "5.10.134-19.202.al8.x86_64"
+      }
     ],
-    "control_host": {"name": "157", "ip": "10.26.8.157"},
+    "control_host": {
+      "name": "157",
+      "ip": "10.26.8.157"
+    },
     "gpu": "none",
-    "rdma": {"device": "erdma_0", "fw": "0.2.0", "state": "PORT_ACTIVE", "active_mtu": 1024},
+    "rdma": {
+      "device": "erdma_0",
+      "fw": "0.2.0",
+      "state": "PORT_ACTIVE",
+      "active_mtu": 1024
+    },
     "rdma_note": "157/158 transport=eRDMA (1); 159 transport=eRDMA (0)",
     "disks": {
       "nvme1n1": "/data (minio/nats/pg/redis)",
@@ -27,176 +61,756 @@
     },
     "cluster_capacity_tib": 3.0
   },
-
   "t1_usrbio_vs_fuse_4k_random_read": {
     "unit": "IOPS / latency",
     "conditions": "4 KiB randread, numjobs=1, direct=1, 1 GiB prewarmed file, 20 s/point, 159 host single container same mount",
     "rows": [
-      {"qd": 1,  "usrbio_iops": 2378,  "usrbio_p50": "183 ns", "usrbio_p99_ms": 1.05,  "usrbio_p999_ms": 4.96,  "fuse_iops": 2403, "fuse_p50": "392 ns", "fuse_p99_ms": 0.76,  "fuse_p999_ms": 2.38},
-      {"qd": 16, "usrbio_iops": 28200, "usrbio_p50": "514 us", "usrbio_p99_ms": 1.25,  "usrbio_p999_ms": 3.72,  "fuse_iops": 5005, "fuse_p50": "3.06 ms", "fuse_p99_ms": 5.47, "fuse_p999_ms": 10.0},
-      {"qd": 32, "usrbio_iops": 49200, "usrbio_p50": "578 us", "usrbio_p99_ms": 1.47,  "usrbio_p999_ms": 5.34,  "fuse_iops": 4938, "fuse_p50": "6.19 ms", "fuse_p99_ms": 11.1, "fuse_p999_ms": 25.0}
+      {
+        "qd": 1,
+        "usrbio_iops": 2378,
+        "usrbio_p50": "183 ns",
+        "usrbio_p99_ms": 1.05,
+        "usrbio_p999_ms": 4.96,
+        "fuse_iops": 2403,
+        "fuse_p50": "392 ns",
+        "fuse_p99_ms": 0.76,
+        "fuse_p999_ms": 2.38
+      },
+      {
+        "qd": 16,
+        "usrbio_iops": 28200,
+        "usrbio_p50": "514 us",
+        "usrbio_p99_ms": 1.25,
+        "usrbio_p999_ms": 3.72,
+        "fuse_iops": 5005,
+        "fuse_p50": "3.06 ms",
+        "fuse_p99_ms": 5.47,
+        "fuse_p999_ms": 10.0
+      },
+      {
+        "qd": 32,
+        "usrbio_iops": 49200,
+        "usrbio_p50": "578 us",
+        "usrbio_p99_ms": 1.47,
+        "usrbio_p999_ms": 5.34,
+        "fuse_iops": 4938,
+        "fuse_p50": "6.19 ms",
+        "fuse_p99_ms": 11.1,
+        "fuse_p999_ms": 25.0
+      }
     ],
-    "derived": {"usrbio_scale_qd1_to_32": 20.7, "fuse_scale_qd1_to_32": 2.05, "ratio_at_qd32": 10.0, "p99_ratio_qd32": 7.5}
+    "derived": {
+      "usrbio_scale_qd1_to_32": 20.7,
+      "fuse_scale_qd1_to_32": 2.05,
+      "ratio_at_qd32": 10.0,
+      "p99_ratio_qd32": 7.5
+    }
   },
-
   "t1_write_amplification": {
     "client_written_gib": 8.0,
     "disk_written_gib": 16.206,
     "amplification": 2.026,
     "expected_rf2": 2.0
   },
-
   "t1_gc_reclaim": {
     "grace_minutes": 5,
-    "measured_reclaim_seconds": [319, 319, 319, 318],
-    "cases": [
-      {"client_gib": 0.25, "files": 256,  "reclaim_s": 319},
-      {"client_gib": 1.0,  "files": 1024, "reclaim_s": 319},
-      {"client_gib": 4.0,  "files": 4096, "reclaim_s": 319},
-      {"client_gib": 4.0,  "files": 1024, "reclaim_s": 318, "note": "4 MiB/file"}
+    "measured_reclaim_seconds": [
+      319,
+      319,
+      319,
+      318
     ],
-    "churn": {"write_delete_rounds": 28, "rate_gib_per_min": 3.82, "plateau_gib": [38.1, 40.0], "predicted_gib": 38.2, "error_pct": 4.7, "drain_after_stop_s": 305},
+    "cases": [
+      {
+        "client_gib": 0.25,
+        "files": 256,
+        "reclaim_s": 319
+      },
+      {
+        "client_gib": 1.0,
+        "files": 1024,
+        "reclaim_s": 319
+      },
+      {
+        "client_gib": 4.0,
+        "files": 4096,
+        "reclaim_s": 319
+      },
+      {
+        "client_gib": 4.0,
+        "files": 1024,
+        "reclaim_s": 318,
+        "note": "4 MiB/file"
+      }
+    ],
+    "churn": {
+      "write_delete_rounds": 28,
+      "rate_gib_per_min": 3.82,
+      "plateau_gib": [
+        38.1,
+        40.0
+      ],
+      "predicted_gib": 38.2,
+      "error_pct": 4.7,
+      "drain_after_stop_s": 305
+    },
     "staircase_sample": [
-      {"t_min": 0, "used_size_gib": 5.00, "event": "after write 2 GiB"},
-      {"t_min": 1, "used_size_gib": 5.00},
-      {"t_min": 2, "used_size_gib": 4.00},
-      {"t_min": 3, "used_size_gib": 4.00},
-      {"t_min": 4, "used_size_gib": 4.00},
-      {"t_min": 5, "used_size_gib": 3.46},
-      {"t_min": 6, "used_size_gib": 0.00},
-      {"t_min": 9, "used_size_gib": 0.00}
+      {
+        "t_min": 0,
+        "used_size_gib": 5.0,
+        "event": "after write 2 GiB"
+      },
+      {
+        "t_min": 1,
+        "used_size_gib": 5.0
+      },
+      {
+        "t_min": 2,
+        "used_size_gib": 4.0
+      },
+      {
+        "t_min": 3,
+        "used_size_gib": 4.0
+      },
+      {
+        "t_min": 4,
+        "used_size_gib": 4.0
+      },
+      {
+        "t_min": 5,
+        "used_size_gib": 3.46
+      },
+      {
+        "t_min": 6,
+        "used_size_gib": 0.0
+      },
+      {
+        "t_min": 9,
+        "used_size_gib": 0.0
+      }
     ]
   },
-
   "t2_page_size_reference": {
     "formula": "bytes_per_page = bytes_per_token x page_size; bytes_per_token = 2(K,V) x layers x kv_heads/tp x head_dim x dtype_bytes",
     "note": "56 KiB 是 bytes/token 不是页大小。初版结论因此出错。",
     "models": [
-      {"model": "Qwen2.5-7B", "layers": 28, "kv_heads": 4, "head_dim": 128, "bytes_per_token_kib": 56,
-       "page_kib": {"16": 896, "64": 3584, "128": 7168}},
-      {"model": "Qwen3-32B", "layers": 64, "kv_heads": 8, "head_dim": 128, "bytes_per_token_kib": 256,
-       "page_kib": {"16": 4096, "64": 16384, "128": 32768}},
-      {"model": "Llama3-70B", "layers": 80, "kv_heads": 8, "head_dim": 128, "bytes_per_token_kib": 320,
-       "page_kib": {"16": 5120, "64": 20480, "128": 40960}}
+      {
+        "model": "Qwen2.5-7B",
+        "layers": 28,
+        "kv_heads": 4,
+        "head_dim": 128,
+        "bytes_per_token_kib": 56,
+        "page_kib": {
+          "16": 896,
+          "64": 3584,
+          "128": 7168
+        }
+      },
+      {
+        "model": "Qwen3-32B",
+        "layers": 64,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "bytes_per_token_kib": 256,
+        "page_kib": {
+          "16": 4096,
+          "64": 16384,
+          "128": 32768
+        }
+      },
+      {
+        "model": "Llama3-70B",
+        "layers": 80,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "bytes_per_token_kib": 320,
+        "page_kib": {
+          "16": 5120,
+          "64": 20480,
+          "128": 40960
+        }
+      }
     ]
   },
-
   "t2_matrix_single_client": {
     "conditions": "K8s Pod, real Hf3fsUsrBioClient, 512 pages/case, 5 rounds median, 1 client",
-    "columns": ["page_kib", "entries", "reuse_pct", "write_mibs", "read_mibs", "read_iops"],
+    "columns": [
+      "page_kib",
+      "entries",
+      "reuse_pct",
+      "write_mibs",
+      "read_mibs",
+      "read_iops"
+    ],
     "rows": [
-      [56, 8, 0, 16.9, 548.5, 10030], [56, 8, 90, 17.0, 638.2, 11671],
-      [56, 32, 0, 17.6, 1373.4, 25114], [56, 32, 90, 20.4, 1568.6, 28682],
-      [56, 64, 0, 21.1, 2006.3, 36686], [56, 64, 90, 19.8, 2234.9, 40866],
-      [224, 8, 0, 67.4, 1595.3, 7293], [224, 8, 90, 66.7, 1739.2, 7951],
-      [224, 32, 0, 102.0, 2768.2, 12655], [224, 32, 90, 100.1, 3233.5, 14782],
-      [224, 64, 0, 126.7, 2318.6, 10599], [224, 64, 90, 134.1, 2978.2, 13614],
-      [896, 8, 0, 188.4, 1694.8, 1937], [896, 8, 90, 203.2, 1913.2, 2187],
-      [896, 32, 0, 379.8, 1335.6, 1526], [896, 32, 90, 358.2, 1465.1, 1674],
-      [896, 64, 0, 376.5, 1521.6, 1739], [896, 64, 90, 374.9, 1881.2, 2150]
+      [
+        56,
+        8,
+        0,
+        16.9,
+        548.5,
+        10030
+      ],
+      [
+        56,
+        8,
+        90,
+        17.0,
+        638.2,
+        11671
+      ],
+      [
+        56,
+        32,
+        0,
+        17.6,
+        1373.4,
+        25114
+      ],
+      [
+        56,
+        32,
+        90,
+        20.4,
+        1568.6,
+        28682
+      ],
+      [
+        56,
+        64,
+        0,
+        21.1,
+        2006.3,
+        36686
+      ],
+      [
+        56,
+        64,
+        90,
+        19.8,
+        2234.9,
+        40866
+      ],
+      [
+        224,
+        8,
+        0,
+        67.4,
+        1595.3,
+        7293
+      ],
+      [
+        224,
+        8,
+        90,
+        66.7,
+        1739.2,
+        7951
+      ],
+      [
+        224,
+        32,
+        0,
+        102.0,
+        2768.2,
+        12655
+      ],
+      [
+        224,
+        32,
+        90,
+        100.1,
+        3233.5,
+        14782
+      ],
+      [
+        224,
+        64,
+        0,
+        126.7,
+        2318.6,
+        10599
+      ],
+      [
+        224,
+        64,
+        90,
+        134.1,
+        2978.2,
+        13614
+      ],
+      [
+        896,
+        8,
+        0,
+        188.4,
+        1694.8,
+        1937
+      ],
+      [
+        896,
+        8,
+        90,
+        203.2,
+        1913.2,
+        2187
+      ],
+      [
+        896,
+        32,
+        0,
+        379.8,
+        1335.6,
+        1526
+      ],
+      [
+        896,
+        32,
+        90,
+        358.2,
+        1465.1,
+        1674
+      ],
+      [
+        896,
+        64,
+        0,
+        376.5,
+        1521.6,
+        1739
+      ],
+      [
+        896,
+        64,
+        90,
+        374.9,
+        1881.2,
+        2150
+      ]
     ]
   },
-
   "t2_latency_single_client": {
     "conditions": "150 samples, single client, unit ms per batch_read/batch_write call",
-    "columns": ["page_kib", "entries", "w_p50", "w_p99", "w_p999", "r_p50", "r_p99", "r_p999"],
+    "columns": [
+      "page_kib",
+      "entries",
+      "w_p50",
+      "w_p99",
+      "w_p999",
+      "r_p50",
+      "r_p99",
+      "r_p999"
+    ],
     "rows": [
-      [56, 8, 24.8, 35.5, 50.1, 0.66, 2.89, 12.2],
-      [56, 32, 76.1, 128.5, 140.6, 1.17, 2.43, 2.81],
-      [56, 64, 132.5, 242.9, 251.1, 1.68, 4.43, 16.7],
-      [224, 8, 27.9, 45.9, 56.1, 0.94, 6.77, 10.9],
-      [224, 32, 57.8, 104.2, 128.3, 1.99, 3.90, 4.29],
-      [224, 64, 94.5, 140.8, 141.8, 3.73, 10.32, 11.5],
-      [896, 8, 26.8, 47.2, 52.7, 1.98, 3.22, 3.47],
-      [896, 32, 68.4, 117.7, 139.0, 15.3, 36.9, 68.9],
-      [896, 64, 147.5, 171.6, 193.2, 23.7, 42.7, 71.8]
+      [
+        56,
+        8,
+        24.8,
+        35.5,
+        50.1,
+        0.66,
+        2.89,
+        12.2
+      ],
+      [
+        56,
+        32,
+        76.1,
+        128.5,
+        140.6,
+        1.17,
+        2.43,
+        2.81
+      ],
+      [
+        56,
+        64,
+        132.5,
+        242.9,
+        251.1,
+        1.68,
+        4.43,
+        16.7
+      ],
+      [
+        224,
+        8,
+        27.9,
+        45.9,
+        56.1,
+        0.94,
+        6.77,
+        10.9
+      ],
+      [
+        224,
+        32,
+        57.8,
+        104.2,
+        128.3,
+        1.99,
+        3.9,
+        4.29
+      ],
+      [
+        224,
+        64,
+        94.5,
+        140.8,
+        141.8,
+        3.73,
+        10.32,
+        11.5
+      ],
+      [
+        896,
+        8,
+        26.8,
+        47.2,
+        52.7,
+        1.98,
+        3.22,
+        3.47
+      ],
+      [
+        896,
+        32,
+        68.4,
+        117.7,
+        139.0,
+        15.3,
+        36.9,
+        68.9
+      ],
+      [
+        896,
+        64,
+        147.5,
+        171.6,
+        193.2,
+        23.7,
+        42.7,
+        71.8
+      ]
     ]
   },
-
   "t2_write_iov_mechanism": {
     "conditions": "fixed page=56 KiB, 28 MiB total, entries=64, only K (pages per iov) varies",
-    "columns": ["k_pages_per_iov", "iovs", "write_mibs", "ratio_vs_per_page"],
+    "columns": [
+      "k_pages_per_iov",
+      "iovs",
+      "write_mibs",
+      "ratio_vs_per_page"
+    ],
     "rows": [
-      [1, 512, 19.5, 1.0],
-      [2, 256, 39.0, 2.0],
-      [4, 128, 67.2, 3.4],
-      [8, 64, 101.4, 5.2],
-      [16, 32, 147.0, 7.5],
-      [32, 16, 178.0, 9.1],
-      [64, 8, 224.8, 11.5]
+      [
+        1,
+        512,
+        19.5,
+        1.0
+      ],
+      [
+        2,
+        256,
+        39.0,
+        2.0
+      ],
+      [
+        4,
+        128,
+        67.2,
+        3.4
+      ],
+      [
+        8,
+        64,
+        101.4,
+        5.2
+      ],
+      [
+        16,
+        32,
+        147.0,
+        7.5
+      ],
+      [
+        32,
+        16,
+        178.0,
+        9.1
+      ],
+      [
+        64,
+        8,
+        224.8,
+        11.5
+      ]
     ]
   },
-
   "t2_chunk_alignment": {
     "conditions": "entries=1 (serial), isolate per-iov cost",
-    "columns": ["case", "size_kib", "chunks_per_iov", "ms_per_iov", "mibs"],
+    "columns": [
+      "case",
+      "size_kib",
+      "chunks_per_iov",
+      "ms_per_iov",
+      "mibs"
+    ],
     "rows": [
-      ["full_chunk_64k", 64, 1.0, 3.48, 18.0],
-      ["partial_56k", 56, 0.875, 3.47, 15.8],
-      ["straddle_56k", 56, 0.875, 3.59, 15.2],
-      ["aligned_128k", 128, 2.0, 3.74, 33.5],
-      ["aligned_512k", 512, 8.0, 5.11, 97.9],
-      ["aligned_1m", 1024, 16.0, 5.14, 194.6],
-      ["aligned_4m", 4096, 64.0, 17.32, 230.9]
+      [
+        "full_chunk_64k",
+        64,
+        1.0,
+        3.48,
+        18.0
+      ],
+      [
+        "partial_56k",
+        56,
+        0.875,
+        3.47,
+        15.8
+      ],
+      [
+        "straddle_56k",
+        56,
+        0.875,
+        3.59,
+        15.2
+      ],
+      [
+        "aligned_128k",
+        128,
+        2.0,
+        3.74,
+        33.5
+      ],
+      [
+        "aligned_512k",
+        512,
+        8.0,
+        5.11,
+        97.9
+      ],
+      [
+        "aligned_1m",
+        1024,
+        16.0,
+        5.14,
+        194.6
+      ],
+      [
+        "aligned_4m",
+        4096,
+        64.0,
+        17.32,
+        230.9
+      ]
     ],
     "conclusion": "64 KiB whole chunk and 56 KiB partial write both cost ~3.47 ms/iov, so chunk alignment is NOT the cause; per-iov submit cost is."
   },
-
   "t2_write_production_concurrency": {
     "conditions": "numjobs independent clients, 512 MiB per case, 896 KiB or listed page",
     "concurrency_56k": [
-      {"jobs": 1, "mibs": 16.0}, {"jobs": 2, "mibs": 31.1}, {"jobs": 4, "mibs": 36.5},
-      {"jobs": 8, "mibs": 39.6}, {"jobs": 16, "mibs": 40.7}
+      {
+        "jobs": 1,
+        "mibs": 16.0
+      },
+      {
+        "jobs": 2,
+        "mibs": 31.1
+      },
+      {
+        "jobs": 4,
+        "mibs": 36.5
+      },
+      {
+        "jobs": 8,
+        "mibs": 39.6
+      },
+      {
+        "jobs": 16,
+        "mibs": 40.7
+      }
     ],
     "real_configs": [
-      {"config": "Qwen2.5-7B TP=1 page=16", "page_kib": 896, "jobs": 16, "mibs": 398.8},
-      {"config": "Qwen2.5-7B TP=1 page=64", "page_kib": 3584, "jobs": 16, "mibs": 779.3},
-      {"config": "Qwen2.5-7B TP=4 page=16", "page_kib": 224, "jobs": 16, "mibs": 138.4},
-      {"config": "Qwen2.5-7B TP=4 page=64", "page_kib": 896, "jobs": 16, "mibs": 379.7},
-      {"config": "ceiling aligned 4 MiB", "page_kib": 4096, "jobs": 16, "mibs": 809.3}
+      {
+        "config": "Qwen2.5-7B TP=1 page=16",
+        "page_kib": 896,
+        "jobs": 16,
+        "mibs": 398.8
+      },
+      {
+        "config": "Qwen2.5-7B TP=1 page=64",
+        "page_kib": 3584,
+        "jobs": 16,
+        "mibs": 779.3
+      },
+      {
+        "config": "Qwen2.5-7B TP=4 page=16",
+        "page_kib": 224,
+        "jobs": 16,
+        "mibs": 138.4
+      },
+      {
+        "config": "Qwen2.5-7B TP=4 page=64",
+        "page_kib": 896,
+        "jobs": 16,
+        "mibs": 379.7
+      },
+      {
+        "config": "ceiling aligned 4 MiB",
+        "page_kib": 4096,
+        "jobs": 16,
+        "mibs": 809.3
+      }
     ]
   },
-
   "t2_write_multiprocess": {
     "conditions": "page=896 KiB, entries=8, 512 pages/client, /dev/shm=4 GiB",
     "rows": [
-      {"procs": 1, "clients_per_proc": 16, "ioring_pairs": 16, "data_gib": 7.0, "mibs": 207, "ok": "1/1"},
-      {"procs": 2, "clients_per_proc": 16, "ioring_pairs": 32, "data_gib": 14.0, "mibs": 336, "ok": "2/2"},
-      {"procs": 4, "clients_per_proc": 16, "ioring_pairs": 64, "data_gib": 28.0, "mibs": 505, "ok": "4/4"},
-      {"procs": 8, "clients_per_proc": 16, "ioring_pairs": 128, "data_gib": 56.0, "mibs": 575, "ok": "8/8", "readback_errors": 0}
+      {
+        "procs": 1,
+        "clients_per_proc": 16,
+        "ioring_pairs": 16,
+        "data_gib": 7.0,
+        "mibs": 207,
+        "ok": "1/1"
+      },
+      {
+        "procs": 2,
+        "clients_per_proc": 16,
+        "ioring_pairs": 32,
+        "data_gib": 14.0,
+        "mibs": 336,
+        "ok": "2/2"
+      },
+      {
+        "procs": 4,
+        "clients_per_proc": 16,
+        "ioring_pairs": 64,
+        "data_gib": 28.0,
+        "mibs": 505,
+        "ok": "4/4"
+      },
+      {
+        "procs": 8,
+        "clients_per_proc": 16,
+        "ioring_pairs": 128,
+        "data_gib": 56.0,
+        "mibs": 575,
+        "ok": "8/8",
+        "readback_errors": 0
+      }
     ]
   },
-
   "t2_read_production_concurrency": {
     "conditions": "numjobs independent clients, 56 KiB page for the concurrency sweep",
     "concurrency_56k": [
-      {"jobs": 1, "mibs": 565, "ratio": 1.0}, {"jobs": 2, "mibs": 1182, "ratio": 2.1},
-      {"jobs": 4, "mibs": 1788, "ratio": 3.2}, {"jobs": 8, "mibs": 2363, "ratio": 4.2},
-      {"jobs": 16, "mibs": 2101, "ratio": 3.7}
+      {
+        "jobs": 1,
+        "mibs": 565,
+        "ratio": 1.0
+      },
+      {
+        "jobs": 2,
+        "mibs": 1182,
+        "ratio": 2.1
+      },
+      {
+        "jobs": 4,
+        "mibs": 1788,
+        "ratio": 3.2
+      },
+      {
+        "jobs": 8,
+        "mibs": 2363,
+        "ratio": 4.2
+      },
+      {
+        "jobs": 16,
+        "mibs": 2101,
+        "ratio": 3.7
+      }
     ],
     "real_configs": [
-      {"config": "Qwen2.5-7B TP=1 page=16", "page_kib": 896, "jobs": 16, "mibs": 1444},
-      {"config": "Qwen2.5-7B TP=1 page=64", "page_kib": 3584, "jobs": 16, "mibs": 1419},
-      {"config": "Qwen2.5-7B TP=4 page=16", "page_kib": 224, "jobs": 16, "mibs": 1456},
-      {"config": "Qwen2.5-7B TP=4 page=64", "page_kib": 896, "jobs": 16, "mibs": 1469}
+      {
+        "config": "Qwen2.5-7B TP=1 page=16",
+        "page_kib": 896,
+        "jobs": 16,
+        "mibs": 1444
+      },
+      {
+        "config": "Qwen2.5-7B TP=1 page=64",
+        "page_kib": 3584,
+        "jobs": 16,
+        "mibs": 1419
+      },
+      {
+        "config": "Qwen2.5-7B TP=4 page=16",
+        "page_kib": 224,
+        "jobs": 16,
+        "mibs": 1456
+      },
+      {
+        "config": "Qwen2.5-7B TP=4 page=64",
+        "page_kib": 896,
+        "jobs": 16,
+        "mibs": 1469
+      }
     ],
     "latency": [
-      {"page_kib": 56, "entries": 8, "p50": 0.69, "p99": 1.15},
-      {"page_kib": 56, "entries": 32, "p50": 0.99, "p99": 1.32},
-      {"page_kib": 224, "entries": 32, "p50": 4.37, "p99": 7.49},
-      {"page_kib": 896, "entries": 8, "p50": 4.03, "p99": 8.75},
-      {"page_kib": 896, "entries": 32, "p50": 19.63, "p99": 37.57, "p99_repeats": [36.42, 36.99, 38.01, 37.04], "p99_outlier": 68.81}
+      {
+        "page_kib": 56,
+        "entries": 8,
+        "p50": 0.69,
+        "p99": 1.15
+      },
+      {
+        "page_kib": 56,
+        "entries": 32,
+        "p50": 0.99,
+        "p99": 1.32
+      },
+      {
+        "page_kib": 224,
+        "entries": 32,
+        "p50": 4.37,
+        "p99": 7.49
+      },
+      {
+        "page_kib": 896,
+        "entries": 8,
+        "p50": 4.03,
+        "p99": 8.75
+      },
+      {
+        "page_kib": 896,
+        "entries": 32,
+        "p50": 19.63,
+        "p99": 37.57,
+        "p99_repeats": [
+          36.42,
+          36.99,
+          38.01,
+          37.04
+        ],
+        "p99_outlier": 68.81
+      }
     ]
   },
-
   "t2_read_cache_check": {
     "why": "fuse enable_read_cache defaults true (src/fuse/FuseConfig.h:31), production does not override",
     "dataset_mib": 224,
-    "passes_mibs": [1816.7, 1729.8, 1628.1, 1690.5],
+    "passes_mibs": [
+      1816.7,
+      1729.8,
+      1628.1,
+      1690.5
+    ],
     "sequential_4gib_mibs": 1559.6,
     "conclusion": "no speedup on re-read -> USRBIO bypasses FUSE page cache; read numbers are real"
   },
-
   "t2_shm_capacity": {
     "formula_correct": "2 x bytes_per_page x entries x numjobs",
     "formula_wrong_old": "2 x bytes_per_page x entries",
@@ -212,7 +826,6 @@
     },
     "both_break_pod_mount": "Transport endpoint is not connected; must delete pod"
   },
-
   "t2_metadata_bug": {
     "symptom": "reserve_and_allocate_page_indices pops from empty dict -> KeyError -> HTTP 500",
     "second_defect": "reserve without confirm leaks pages permanently",
@@ -221,15 +834,16 @@
     "tests_total": 29,
     "original_also_fails": "KeyError: 'dictionary is empty' on both sides"
   },
-
   "t3_crossnode": {
     "conditions": "remote vs local replica, same session A/B",
     "remote_mibs": 1578,
     "local_mibs": 1481,
     "note": "local hit gives no measurable gain; layout effect proven",
-    "instability_range_mibs": [1282, 3541]
+    "instability_range_mibs": [
+      1282,
+      3541
+    ]
   },
-
   "g2_fuse_comparison": {
     "conditions": "same 512 segments x 56 KiB, same file, both in K8s Pod, O_DIRECT on FUSE side",
     "usrbio_mibs": 1777.6,
@@ -237,7 +851,6 @@
     "ratio": 14.81,
     "caveat": "single client; ratio is valid as A/B but 1777.6 is not a production read number"
   },
-
   "rf1_assessment": {
     "decision": "not executed in this cluster",
     "capacity_gain": "~1.0 (derived from ReplicaCount structure, not measured)",
@@ -247,11 +860,103 @@
     "cluster_free_gib": 10.2,
     "cluster_free_vcpu": 2.9
   },
-
   "not_verified": [
     "端到端 TTFT/TPOT/goodput（集群无 GPU）",
     "完整 HiCacheHF3FS 类（依赖 triton/GPU 栈）",
     "多 Pod（跨节点）同时写",
     "RF=1 的吞吐/延迟收益（需独立硬件）"
-  ]
+  ],
+  "rf1_production_assessment": {
+    "question": "是否把 ReplicaCount 从 2 调整为 1 以节省 NVMe 容量（KV-cache SLA 要求不高）",
+    "date": "2026-11-22",
+    "verdict": "技术上可行但要接受『单盘/单 target 故障 = 部分 KV 完全不可用且无法自愈』；建议不整体改 RF=1，而是用『分层存储』达成同样省钱目标",
+    "cluster_facts": {
+      "chain_tables": [
+        {
+          "id": 1,
+          "version": 1,
+          "chain_count": 48,
+          "replica_count": 2,
+          "desc": "stage"
+        }
+      ],
+      "targets_total": 96,
+      "chains_total": 48,
+      "chain_len_distribution": {
+        "2": 48
+      },
+      "chains_spanning_nodes": 48,
+      "chains_with_both_replicas_on_same_node": 0,
+      "chains_with_both_replicas_on_same_disk": 0,
+      "per_node_targets": {
+        "10000": 32,
+        "10001": 32,
+        "10002": 32
+      },
+      "per_node_disk_targets": {
+        "10000-0": 16,
+        "10000-1": 16,
+        "10001-0": 16,
+        "10001-1": 16,
+        "10002-0": 16,
+        "10002-1": 16
+      },
+      "node_to_host": {
+        "10000": "master-03",
+        "10001": "master-02",
+        "10002": "master-01"
+      }
+    },
+    "capacity_math": {
+      "physical_disks": 6,
+      "disk_gib_each": 500,
+      "raw_gib": 3000,
+      "raw_tib": 2.93,
+      "df_reported": "3.0T（裸盘总量，不是逻辑可用量；df 不可用于容量规划）",
+      "usable_rf2_gib": 1500,
+      "usable_rf1_gib": 3000,
+      "gain_gib": 1500,
+      "gain_note": "RF=2->RF=1 容量翻倍，约 +1.5 TiB（推导值，结构决定）",
+      "write_amplification_rf2_measured": 2.026,
+      "extra_overhead_pct": 1.3
+    },
+    "source_code_evidence": {
+      "replica_count_equals_targets_per_chain": "src/mgmtd/background/MgmtdMetricsUpdater.cc:210  replicaCount = ci.targets.size()",
+      "write_requires_forward_and_checksum": "src/storage/service/StorageOperator.cc:449-485  forwardWithRetry 后校验 checksum，不一致返回 kChecksumMismatch",
+      "chain_end_is_normal": "src/storage/service/TargetMap.cc:17-18  无 successor -> kNoSuccessorTarget（正常结束，不是错误）",
+      "read_has_no_fallback_when_empty": "src/client/storage/StorageClientImpl.cc:597-606  servingTargets.empty() -> StorageClientCode::kNotAvailable",
+      "read_uses_serving_targets_only": "src/client/storage/TargetSelection.cc:20-35  只在 servingTargets 中选",
+      "setchains_does_not_check_node_affinity": "src/mgmtd/ops/SetChainsOperation.cc:84-92  只检查 targetId 重复，不检查同节点",
+      "no_remove_chain": "admin_cli help 只有 update-chain / rotate-* / shutdown-all-chains / remove-target，无 remove-chain",
+      "existing_chain_is_immutable": "ensureChainNotChanged：已存在 chain 不允许改动",
+      "no_successor_means_rf1_still_writes_ok": "RF=1 时 HEAD 无 successor，forward 返回 kNoSuccessorTarget，写入按成功处理"
+    },
+    "real_failure_observed": {
+      "event": "2026-11-22 13:55:30 (+0800) master-01 全局 OOM",
+      "trigger": "python3（我方压测进程）触发，global_oom",
+      "killed": [
+        "hf3fs_fuse_main",
+        "meta_main",
+        "storage_main(vm 7.28GB)",
+        "clickhouse-serv",
+        "metrics-server",
+        "3fs-exporter",
+        "promtail",
+        "node_exporter",
+        "python3 x3"
+      ],
+      "attribution": "**我方压测导致，不是生产自身故障** —— 不得当作『生产已发生节点故障』的证据",
+      "recovery": "storage-3fs-10002 restart 2, FDB restart 3, 最终 96/96 target 回到 SERVING/UPTODATE",
+      "lesson": "健康集群在瞬时全局 OOM 下 RF=2 仍把数据恢复到 UPTODATE；这正是 RF=1 会失去的能力"
+    },
+    "risk_analysis": {
+      "rf1_single_target_fail": "该链所有读返回 kNotAvailable，无降级路径（不是变慢，是失败）",
+      "data_loss": "KV 源数据在 GPU 显存，落盘是二级缓存 -> 不是『数据丢失』，是『缓存不可用』，回退重算 prefill",
+      "blast_radius_per_node": "1/3 的数据不可读（12/48 链）",
+      "self_heal": "RF=1 无副本可自愈；只能靠预填充/重算，或手动重建",
+      "irreversible": "无 remove-chain；改 RF 需重建链，已存在 chain 不可改",
+      "sla_argument_caveat": "『KV SLA 要求不高』成立的是『可回退重算』，不成立的是『故障时无放大效应』—— 单 target 故障会让 1/3 流量集中回源到 GPU"
+    },
+    "recommendation": "不做整体 RF=1；改用分层：热点/长上下文用 RF=2，可重建的低价值 KV 用 RF=1 单独 chainTable + 独立 target/盘"
+  }
 }
