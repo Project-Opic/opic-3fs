@@ -53,10 +53,19 @@ spec:
         - name: token
           mountPath: /etc/token
           readOnly: true
-        # /dev/shm 必须显式放大：K8s 默认只有 64MiB，而 USRBIO 的 iov 是按
-        # bytes_per_page × entries × 2（读+写各一份）常驻在 shm 里的。
-        # 例：896KiB × 64 × 2 = 112MiB > 64MiB → 直接 SIGSEGV（实测会 core dump）。
-        # 经验值：按目标 page × entries × 2 再留 2 倍余量。
+        # /dev/shm 必须显式放大：K8s 默认只有 64MiB。
+        #
+        # 公式必须乘 numjobs —— 每个 client 都 create 自己那两块 shm
+        # （hf3fs_usrbio_client.py:88-93，读+写各 bytes_per_page × entries），
+        # 而 storage_hf3fs.py:240-242 会建 numjobs 个 client（默认 16）：
+        #
+        #     常驻 shm = 2 × bytes_per_page × entries × numjobs
+        #
+        # 实测（/dev/shm=1GiB, page=896KiB, entries=8）：每 client 14MiB，
+        # 第 74 个成功、第 75 个失败，与公式吻合。
+        # 例：Qwen3-32B TP=8 page=64 → 16MiB × 8 × 2 × 16 = 4GiB。
+        # 下面的 1GiB 只够「page≤896KiB、numjobs=16」；换成大页模型必须重算。
+        # 不够时：构造期抛 ConnectionAbortedError，或使用期直接 SIGSEGV（无 Python 异常）。
         - name: dshm
           mountPath: /dev/shm
         # RDMA provider 与内核驱动强绑定，必须来自宿主，不能打进镜像

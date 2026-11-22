@@ -53,6 +53,11 @@
    `numjobs=16`）。按真实口径重测：**TP=1 `page=16` → 398.8 MiB/s，`page=64` → 779.3 MiB/s**；
    写还走 `hicache-backup` 后台线程 + 无上限队列，不进请求关键路径。
    → 写路径**不构成阻塞**，`page_size` 只需保证与 `bytes_per_page` 一致。
+8. **多进程并发写不是问题，但 `/dev/shm` 公式原文档漏了 `numjobs`**（2026-11-22）：
+   真实常驻 shm = `2 × page × entries × numjobs`（每个 client 都自己 create，
+   `hf3fs_usrbio_client.py:88-93`；默认 numjobs=16）。原文档少乘 16 倍。
+   实测 8 进程 × 16 client = **128 个 ioring**，写 56 GiB，
+   **8/8 成功、零错误、575 MiB/s**。历史上的 `EIO` 是异种客户端争抢，不是并发数。
 
 ### 0.2 本集群实测基线（2026-11-21，全部为本方案新增采集）
 
@@ -951,6 +956,55 @@ offs_r = offsets[:k] + offsets[k:][-(len(offsets)-k):]   # 前460 + 后52 = 全�
    证明这是稳定的固定成本而非慢样本拖累。但**该页尺寸不对应任何真实模型默认配置**，
    应作为「压力点上界」解读，不能作为选型依据。
 
+#### T2-多进程并发写（**已完成 2026-11-22**）：真实 TP 形态 + `/dev/shm` 契约
+
+前面所有并发数据都是**同一进程内多线程**。生产 TP=8 是 **8 个独立进程** × `numjobs` 个 client，
+两者的 iov/ior 注册与 shm 占用是**按进程累加**的，必须单独测。
+
+**（1）`/dev/shm` 公式：原文档错了 16 倍**
+
+源码：`hf3fs_usrbio_client.py:88-93` 每个 client 构造时 `create` 两块 shm，
+各 `bytes_per_page × entries`；`storage_hf3fs.py:240-242` 创建 `numjobs` 个 client（默认 16）。
+
+```
+常驻 shm = 2 × bytes_per_page × entries × numjobs        ← 正确
+          2 × bytes_per_page × entries                   ← 原文档，漏了 numjobs
+```
+
+实测校验（Pod `/dev/shm`=1 GiB，page=896 KiB，entries=8，每 client 14.0 MiB）：
+**第 74 个成功（1036 MiB），第 75 个失败（1050 MiB > 1024 MiB）**，与正确公式吻合。
+
+| 配置 | 旧公式 | 真实值 |
+|---|---|---|
+| Qwen2.5-7B TP=1 `page=16`（896 KiB） | 14 MiB | **224 MiB** |
+| Qwen2.5-7B TP=1 `page=64`（3.5 MiB） | 56 MiB | **896 MiB** |
+| Qwen3-32B TP=8 `page=64`（16 MiB） | 256 MiB | **4096 MiB** |
+
+**（2）多进程实测（page=896 KiB、entries=8、每 client 512 页、`/dev/shm`=4 GiB）**
+
+| 形态 | 活跃 ioring 对 | 写入总量 | 聚合带宽 | 结果 |
+|---|---|---|---|---|
+| 1 进程 × 16 client | 16 | 7.0 GiB | 207 MiB/s | 数据一致 |
+| 2 进程 × 16 client | 32 | 14.0 GiB | 336 MiB/s | 数据一致 |
+| 4 进程 × 16 client | 64 | 28.0 GiB | 505 MiB/s | 数据一致 |
+| **8 进程 × 16 client** | **128** | **56.0 GiB** | **575 MiB/s** | **8/8 成功，读回零错误，挂载健康** |
+
+→ **多 rank 并发写不是问题**。历史上的 `EIO` 来自**异种客户端争抢同一挂载点**
+（如 fio 走 FUSE 与 USRBIO 同时跑），不是并发数。
+
+**（3）方法学陷阱（务必遵守，我在这里栽过）**
+
+> 我先测出「8 进程 8/8 全失败、`AssertionError: short`、挂载断开」，几乎要写成
+> 「生产 TP=8 不可行」。真实原因是**前一个实验已把 Pod 内挂载弄坏**，
+> 后续测试全跑在坏挂载上。换干净 Pod 重测，同样配置**连跑 3 次全部成功**。
+
+1. **健康判据必须用 `stat`**，不能读 `/proc/mounts`——挂载坏掉后那行**仍在**，
+   我第一次的 `mount_ok()` 因此误报"可用"。正确写法：
+   `os.path.isdir('/mnt/3fs/3fs-virt') and os.path.exists('/mnt/3fs/3fs-virt/iovs')`。
+2. **挂载一坏就必须重建 Pod**。`kubectl exec` 的 cwd 是镜像 WORKDIR（`/mnt/3fs`），
+   挂载坏了连 exec 都进不去 → 压测镜像的 WORKDIR **不要**设为 3FS 挂载点。
+3. 每个用例开跑前探测一次，不健康就拒跑（`3fs-bench-t2-multiprocess.py` 已实现）。
+
 #### T2-元数据层：前缀复用语义 + 泄漏（**语义 9/9 通过，发现 1 个上游缺陷**）
 
 G2 里最后两项「无泄漏 / 命中率误差 ≤1 页」需要 `metadata_server` 参与。
@@ -1648,6 +1702,9 @@ T0/T1/T2 的全部可执行动作已固化为脚本，机器可重建，不依�
 | `deploy/opic-k8s/scripts/3fs-bench-t2-write-concurrency.py` | **T2 写路径真实口径**：`numjobs`=1/2/4/8/16 并发 × 真实模型页尺寸（含 TP 切分）→ 得出 399–779 MiB/s，推翻「56 KiB 是页大小」的旧结论 |
 | `deploy/opic-k8s/scripts/3fs-bench-t2-write-coalesce.py` | 写路径机制判定：固定 56 KiB 页，只改「每 K 页合并成 1 个 iov」→ 证明带宽线性于 iov 数（K=64 时 11.5×） |
 | `deploy/opic-k8s/scripts/3fs-bench-t2-pageindex-runs.py` | 合并路线可行性：抽取真实 `RankMetadata` 模拟三种负载 → 稳态 churn 下平均连续段长 **1.00**，故合并不可用于生产 |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-multiprocess.py` | **真实 TP 形态**：N 个独立进程 × `numjobs` 个 client（默认测到 8×16=128 个 ioring）。自带挂载健康探测（用 `stat` 而非 `/proc/mounts`），坏挂载拒跑。实测 8×16 写 56 GiB、零错误、575 MiB/s |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-shm-capacity.py` | `/dev/shm` 容量契约：验证 `2 × page × entries × numjobs`（旧文档漏了 `numjobs`）。实测 1 GiB 下第 74 个 client 成功、第 75 个失败 |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-shm-failure-mode.py` | 区分两种 shm 耗尽失败形态：构造期抛 `ConnectionAbortedError`，使用期 SIGSEGV。两者都会让 Pod 内挂载失效 |
 
 ```bash
 # 在 157 上重建镜像

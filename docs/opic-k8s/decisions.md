@@ -140,11 +140,36 @@ fuse 侧日志为 `bad lexical cast`）。两条可行路径只能二选一。
 5. `mgmtd` 地址需可解析：容器内用 `--add-host mgmtd-3fs:<mgmtd-ip>`，
    或把 mgmtd 暴露为可路由地址。
 6. **多副本部署时每 Pod 自挂一份**，不要试图共享宿主挂载点。
-7. **`/dev/shm` 必须显式放大**。K8s 默认只有 **64 MiB**，而 USRBIO 的 iov 按
-   `bytes_per_page × entries × 2`（读、写各一份）常驻 shm。实测 896 KiB × 64 × 2 = 112 MiB
-   超出 64 MiB 后进程直接 **SIGSEGV / core dump**（没有任何 Python 异常，极难排查）。
-   Pod 里必须挂一个 `emptyDir: {medium: Memory}` 到 `/dev/shm`，容量按目标 page × entries × 2
-   再留 2 倍余量。
+7. **`/dev/shm` 必须显式放大，且公式必须乘 `numjobs`**。K8s 默认只有 **64 MiB**。
+
+   ⚠️ **本条曾写错，2026-11-22 实测修正**：原公式是 `bytes_per_page × entries × 2`，
+   **漏了 `numjobs`**，把需求低估了 16 倍。真实情况是
+   `hf3fs_usrbio_client.py:88-93` 里**每个 client 都 create 自己那两块 shm**
+   （读、写各一块，各 `bytes_per_page × entries`），而 `storage_hf3fs.py:240-242`
+   会创建 `numjobs` 个 client（默认 16）：
+
+   ```
+   常驻 shm = 2 × bytes_per_page × entries × numjobs
+   ```
+
+   | 配置 | 旧公式（错） | 真实值 | 差 |
+   |---|---|---|---|
+   | Qwen2.5-7B TP=1 `page=16`（896 KiB） | 14 MiB | **224 MiB** | 16× |
+   | Qwen2.5-7B TP=1 `page=64`（3.5 MiB） | 56 MiB | **896 MiB** | 16× |
+   | Qwen3-32B TP=8 `page=64`（16 MiB） | 256 MiB | **4096 MiB** | 16× |
+
+   实测校验（Pod 内 `/dev/shm` = 1 GiB，page=896 KiB / entries=8）：
+   每 client 14.0 MiB，**第 74 个成功（1036 MiB），第 75 个失败（1050 MiB > 1024 MiB）**，
+   与公式吻合到 1 个 client 的精度。
+
+   **两种失败形态**（都会让本 Pod 的挂载变成 `Transport endpoint is not connected`）：
+   - **构造期耗尽**（client 数 × 每 client 需求 > tmpfs）→ 抛
+     `ConnectionAbortedError: [Errno 103]`，同时 iovec 析构 `os.unlink` 报 `EIO`（[Errno 107]）。
+   - **使用期越界**（单 client 的 `write_shm` 超过 iov 大小）→ **SIGSEGV**，无任何 Python 异常。
+
+   → Pod 里挂 `emptyDir: {medium: Memory}` 到 `/dev/shm`，容量按 **真实公式** 再留 2 倍余量。
+   参考实现里的 1 GiB 对「TP=1、numjobs=16、page≤896 KiB」够用（用 212 MiB）；
+   Qwen3-32B 这类 16 MiB 页的模型需要 **≥8 GiB**，必须重算。
 8. `fuse_main.toml` 里通常写死了 `mgmtd-3fs` 这类集群内主机名，推理 Pod 里**解析不了**。
    entrypoint 必须把该行改写成 mgmtd 的 IP（参考实现已这么做）。
 

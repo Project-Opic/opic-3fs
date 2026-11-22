@@ -29,6 +29,7 @@
 | 尾延迟可控吗？ | **可控** | 读 p99 **2.4 ms**（224 KiB 页 / entries=32）。注：56 KiB 是刻意构造的小页压力点，不是任何真实模型的默认配置 |
 | 写入呢？ | **够用，不是瓶颈** | 真实配置（Qwen2.5-7B TP=1 `page=16` = 896 KiB）**399 MiB/s**；`page=64` **779 MiB/s**（16 路并发） |
 | 写会不会拖慢推理？ | **不会** | 写走 `hicache-backup` 后台线程 + **无上限队列**（`cache_controller.py:547,1719`），不进请求关键路径 |
+| 多 rank（多进程）同时写会互相挤占吗？ | **不会** | 8 进程 × 16 client = **128 个 ioring**，写 **56 GiB**，8/8 成功、零错误、**575 MiB/s** |
 
 ---
 
@@ -115,8 +116,12 @@ bytes/token = 2(K,V) × layers × kv_heads × head_dim × dtype_bytes
 **落地时必须注意的 4 个细节**（全部踩过坑，已修复）：
 
 1. **基座必须 glibc ≥ 2.38**（openEuler 24.03）。alinux3 的 2.32 **不行**。
-2. **`/dev/shm` 必须显式放大**。K8s 默认 64 MiB；USRBIO 的 iov 按
-   `page × entries × 2` 常驻。超了会**直接 SIGSEGV，无任何 Python 异常**。
+2. **`/dev/shm` 必须显式放大，且公式要乘 `numjobs`**。K8s 默认 64 MiB；
+   真实占用是 `2 × page × entries × numjobs`（每个 client 都要自己那一份，
+   `hf3fs_usrbio_client.py:88-93` 建 shm，`storage_hf3fs.py:240-242` 建 `numjobs` 个）。
+   **只算 `page × entries × 2` 会把需求低估 16 倍**（TP=1 page=16 真实需 224 MiB，不是 14 MiB）。
+   不够时两种形态：构造期抛 `ConnectionAbortedError`，或使用期**直接 SIGSEGV**（无 Python 异常）。
+   两者都会让 Pod 内挂载变成 `Transport endpoint is not connected`，只能删 Pod 重建。
 3. **RDMA provider 必须从宿主挂入**（`/usr/lib64/libibverbs/`、`/etc/libibverbs.d/`），
    不能打进镜像——provider 与内核驱动版本强绑定。
 4. **`max_sge` 必须显式设 1**。eRDMA 的 `attr.max_sge = 1`，默认 16 会 `InvalidConfig`。
@@ -179,6 +184,8 @@ bytes/token = 2(K,V) × layers × kv_heads × head_dim × dtype_bytes
 |---|---|---|
 | `mini_3fs_metadata_server` 页面打满后 **HTTP 500** | KV-cache 高频淘汰场景下元数据服务崩溃 | **已打最小补丁**：改为返回 `-1` 背压 + pending TTL 回收。单元 29/29、端到端、持久化均验证；**PR 草案已就绪** |
 | `reserve` 后未 `confirm` 的页**永久泄漏** | 客户端崩溃即泄漏，累积后打满 | 同上补丁一并修复 |
+| **我方文档**的 `/dev/shm` 公式漏了 `numjobs` | 按旧公式配 shm 会差 16 倍 → 构造期异常或使用期 SIGSEGV，且**整个 Pod 挂载失效** | **已修正**（`decisions.md` D4 第 7 条、Pod 清单注释、本文决策 2）。这是文档缺陷，不是 3FS 缺陷 |
+| `8 进程失败` 曾被误判为并发上限 | 差点写成「生产 TP=8 不可行」 | **已纠正**：实测是坏挂载导致的连锁失败。干净环境下 128 个 ioring 连跑 3 次全通过，见第六节 |
 
 补丁位置：`deploy/opic-k8s/scripts/sglang-patches/`。
 
@@ -187,7 +194,44 @@ bytes/token = 2(K,V) × layers × kv_heads × head_dim × dtype_bytes
 
 ---
 
-## 六、没验证的部分（不要当成已验证）
+## 六、多 rank 并发写（**已闭环**）与一个必须记住的测试陷阱
+
+### 6.1 结论：多进程并发不是问题
+
+真实 TP=8 是 **8 个独立进程**，每进程 16 个 client。此前所有并发数据都是单进程内的线程，
+与生产形态不同，故单列实测（`3fs-bench-t2-multiprocess.py`，page=896 KiB、entries=8、
+每 client 512 页、`/dev/shm` 4 GiB）：
+
+| 并发形态 | 活跃 ioring 对 | 写入总量 | 聚合带宽 | 结果 |
+|---|---|---|---|---|
+| 1 进程 × 16 client | 16 | 7.0 GiB | 207 MiB/s | 8/8 数据一致 |
+| 2 进程 × 16 client | 32 | 14.0 GiB | 336 MiB/s | 数据一致 |
+| 4 进程 × 16 client | 64 | 28.0 GiB | 505 MiB/s | 数据一致 |
+| **8 进程 × 16 client** | **128** | **56.0 GiB** | **575 MiB/s** | **8/8 成功，零错误，挂载健康** |
+
+结论：**128 个活跃 ioring 下无失败、无 `EIO`、读回零错误**。
+历史上的 `EIO` 不是「并发太多」造成的，而是**不同类型的客户端（如 fio 走 FUSE）争抢同一挂载点**。
+
+### 6.2 陷阱：挂载一旦损坏，后续所有测试都会"失败"，且与并发无关
+
+我第一次测 8 进程时得到「8/8 全部失败、`AssertionError: short`、挂载断开」，
+差点写成「生产 TP=8 不可行」。实际原因是**前一个实验已把 Pod 内的 fuse 挂载弄坏**
+（构造 74 个 client 把 `/dev/shm` 打满），后续测试全都跑在坏挂载上。
+
+在干净 Pod 上重测，同样 8 进程 × 16 client **连续 3 次全部成功**。
+
+**判据必须用 `stat` 而不是读 `/proc/mounts`**：挂载坏掉后，
+`/proc/mounts` 里那行**仍然存在**（我最初的 `mount_ok()` 因此误报"可用"），
+但 `os.path.exists('/mnt/3fs/3fs-virt/iovs')` 会失败。
+现在 `3fs-bench-t2-multiprocess.py` 每轮开跑前都用后者探测，坏就拒跑。
+
+> **另一个运维坑**：`kubectl exec` 的默认 cwd 是镜像的 WORKDIR（这里是 `/mnt/3fs`），
+> 挂载一坏，**连 exec 都进不去**（`chdir: transport endpoint is not connected`），
+> 必须 `delete pod` 重建。所以压测 Pod 的 WORKDIR 不要设成 3FS 挂载点。
+
+---
+
+## 七、没验证的部分（不要当成已验证）
 
 | 项 | 原因 |
 |---|---|
@@ -196,19 +240,23 @@ bytes/token = 2(K,V) × layers × kv_heads × head_dim × dtype_bytes
 | RF=1 的吞吐/延迟收益 | 需独立硬件。本集群**没有可用 target、也没有干净盘**（96 target 全在 2 副本 chain 上；两块数据盘都被生产占用），且默认资源请求需要 18.4 GiB / 4.1 vCPU，超过全集群空闲的 10.2 GiB / 2.9 vCPU。**未执行**，详见方案 §8 |
 | RF=1 的容量收益 | **按 ReplicaCount 结构可确定**：RF=2 实测放大 2.026，RF=1 应为 ≈1.0。这是推导值，不是实测值 |
 | ~~GC 速率是否随数据量线性变化~~ | **已闭环（2026-11-22）**：固定 5 分钟宽限期，与数据量/文件数无关；稳态 churn 形成可预测平台，见上文第四节 |
-| 写路径在多 rank / 多 Pod 同时落盘时是否互相挤占 | **未测**。本文 16 路并发是**同一个 Pod 内 16 个 client**。真实 TP=8 × 多 Pod 会成倍增加 iov/ior 占用，可能触发历史上的 `EIO`。上 GPU 时必须实测 |
+| ~~写路径在多 rank 同时落盘时是否互相挤占~~ | **已闭环（2026-11-22）**：8 进程 × 16 client = **128 个活跃 ioring**，各写 512 页，共 **56 GiB**，**8/8 成功、读回零错误、挂载健康**，聚合 **575 MiB/s**。多 rank 并发不是问题。见第六节 6.1 |
+| **多 Pod**（不同节点）同时写 | **未测**。上面 128 个 ioring 都在**同一个 Pod**。多 Pod 会走不同节点的 fuse client 与网卡，属另一维度 |
 | 跨节点写（远端 target）的带宽 | **未测**。T3 只测了读。写路径有 CRAQ head→tail，跨节点成本可能不同于读 |
 | 30 min 压测中一次 24.1k IOPS 的跌点 | **未归因**，仅记录。生产上会被当成「随机变慢」 |
 
 ---
 
-## 七、建议的下一步
+## 八、建议的下一步
 
 按优先级：
 
 1. **确认元数据服务归属**：向上游提 PR，或决定自维护分支。这是唯一阻塞上生产的技术债。
-2. **上 GPU 节点后补端到端**（T4）。这是唯一能回答「到底能省多少 TTFT」的实验，
-   也是唯一能验证「多 rank 并发写是否互相挤占」的实验。
+2. **上 GPU 节点后补端到端**（T4）。这是唯一能回答「到底能省多少 TTFT」的实验。
+   并发写已在本集群闭环（128 个 ioring / 575 MiB/s），T4 不必再重复这一项，
+   但**多 Pod**（不同节点）同时写仍未测。
+   **上 GPU 前先按真实模型重算 `/dev/shm`**（`2 × page × entries × numjobs`），
+   参考实现的 1 GiB 只够 `page≤896 KiB`。
 3. **page 尺寸按上游默认 `--page-size 64` 起步即可，不阻塞**。若要覆盖默认值，
    注意 TP 切分后每 rank 的页大小（见决策 1 表格），并保证配置 JSON 的
    `bytes_per_page` 与之一致。
@@ -218,7 +266,7 @@ bytes/token = 2(K,V) × layers × kv_heads × head_dim × dtype_bytes
 
 ---
 
-## 八、如何复现
+## 九、如何复现
 
 全部脚本在 `deploy/opic-k8s/`：
 
@@ -237,6 +285,12 @@ kubectl -n 3fs-bench exec 3fs-bench-t2 -- python3 /tmp/3fs-bench-t2-write-concur
 
 # 5) 「合并连续页」路线可行性（稳态碎片下不可用，见下文注解）
 kubectl -n 3fs-bench exec 3fs-bench-t2 -- python3 /tmp/3fs-bench-t2-pageindex-runs.py
+
+# 6) 多进程并发写（真实 TP 形态；自带挂载健康探测，坏挂载拒跑）
+kubectl -n 3fs-bench exec 3fs-bench-t2 -- python3 /tmp/3fs-bench-t2-multiprocess.py
+
+# 7) /dev/shm 容量契约（验证 2×page×entries×numjobs 这个公式）
+kubectl -n 3fs-bench exec 3fs-bench-t2 -- python3 /tmp/3fs-bench-t2-shm-capacity.py
 ```
 
 > **为什么记录这条已否决的优化路线**：写吞吐近似线性于 iov 个数，所以理论上
