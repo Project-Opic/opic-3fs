@@ -47,6 +47,12 @@
 6. **删除后的回收是固定 5 分钟宽限期，不是按数据量线性**（2026-11-22）：256 MiB / 1 GiB /
    4 GiB 三档、文件数 256 / 1 024 / 4 096 全部 **318–319 s**。持续淘汰时 `UsedSize`
    稳定在 `删除速率 × 5 min × RF` 的平台（实测 3.8 GiB/min → 40 GiB），**GC 不会追不上**。
+7. **写路径不是瓶颈，且初版的「必须加大 page_size」是单位错误**（2026-11-22 修正）：
+   `56 KiB` 是 **bytes/token**，不是页大小——Qwen2.5-7B `page=16` 实际 = **896 KiB/页**。
+   且初版只测了 1 个 client，而生产是 **16 路并发**（`storage_hf3fs.py:240-253`，默认
+   `numjobs=16`）。按真实口径重测：**TP=1 `page=16` → 398.8 MiB/s，`page=64` → 779.3 MiB/s**；
+   写还走 `hicache-backup` 后台线程 + 无上限队列，不进请求关键路径。
+   → 写路径**不构成阻塞**，`page_size` 只需保证与 `bytes_per_page` 一致。
 
 ### 0.2 本集群实测基线（2026-11-21，全部为本方案新增采集）
 
@@ -691,17 +697,28 @@ remove-chunks                   Usage: remove-chunks [... --do-remove]
 
 `bytes_per_token = 2(K,V) × layers × kv_heads × head_dim × dtype_bytes`
 
-| 模型 | layers | kv_heads | head_dim | dtype | bytes/token | page=16 | page=64 | page=128 |
+| 模型 | layers | kv_heads | head_dim | dtype | bytes/token | **页大小 page=16** | **page=64** | **page=128** |
 |---|---|---|---|---|---|---|---|---|
-| Qwen2.5-7B | 28 | 4 | 128 | bf16 | 56 KiB | 0.88 MiB | 3.5 MiB | 7 MiB |
+| Qwen2.5-7B | 28 | 4 | 128 | bf16 | 56 KiB | **896 KiB** | **3.5 MiB** | **7 MiB** |
 | Qwen3-32B | 64 | 8 | 128 | bf16 | 256 KiB | 4 MiB | 16 MiB | 32 MiB |
-| Llama-3-70B | 80 | 8 | 128 | bf16 | 320 KiB | 5 MiB | 20 MiB | 40 MiB |
+| Llama3-70B | 80 | 8 | 128 | bf16 | 320 KiB | 5 MiB | 20 MiB | 40 MiB |
+
+> ⚠️ **这张表曾经害过一次**：`56 KiB` 是 **bytes/token**，不是页大小。
+> 初版把「Qwen2.5-7B page=16」当成 56 KiB 页去测写带宽，据此得出「必须加大 page_size」，
+> 属于**用错了被测对象**。真实页大小是 **896 KiB**（= 56 KiB × 16）。
+> 凡是引用本表的数字，答题单位必须是「页」而不是「token」。
+>
+> **TP 切分后按 rank 再除**：上表是 TP=1 的单卡页大小。
+> TP=4 时 Qwen2.5-7B `page=16` 每 rank 只有 **224 KiB**（kv_heads 4 → 1/rank）。
+> 做容量与带宽规划时用的是 **per-rank** 值。
 
 > MLA 类模型（DeepSeek 系）KV 结构与上表不同，**不在本方案默认矩阵内**；若要覆盖，需单独按
 > `kv_lora_rank + qk_rope_head_dim` 推导，并在报告里注明。
 
-SGLang 的 page 语义由 `--page-size`（token 数）决定，落盘 `bytes_per_page` 由配置 JSON 给出，
-**两者必须一致**，否则读回的偏移会错位（T2c 会抓这个）。
+SGLang 的 page 语义由 `--page-size`（token 数，`arg_groups/fields/schedule.py:162`）决定，
+落盘 `bytes_per_page` 由配置 JSON 给出，**两者必须一致**，否则读回的偏移会错位（T2c 会抓这个）。
+源码上页字节 = `page_size × entry_bytes`（`mem_cache/kv/layout/mha.py:142-143`），
+所以 `bytes_per_page` 不是可以随便填的独立参数，它必须等于上表算出来的值。
 
 #### T2a 协议级：直接用官方 `hf3fs_fuse.io`（**已跑通，含一个关键方法学坑**）
 
@@ -841,7 +858,7 @@ offs_r = offsets[:k] + offsets[k:][-(len(offsets)-k):]   # 前460 + 后52 = 全�
 > 教训：**「两个配置测出一样的结果」时，先怀疑配置没生效，再怀疑被测系统**。
 > 本方案的所有维度都必须有一条「能证明该维度真的改变了输入」的断言。
 
-#### T2-写路径异常：每页固定开销（**已定位，是真实特性不是 bug**）
+#### T2-写路径：每 iov 固定开销（**已定位；但初版的「页尺寸结论」是错的，已修正**）
 
 上表里 56 KiB 页的写带宽只有 **~20 MiB/s**，比读低 100 倍。这不是测量错误，
 我做了三组独立复现：
@@ -854,9 +871,29 @@ offs_r = offsets[:k] + offsets[k:][-(len(offsets)-k):]   # 前460 + 后52 = 全�
 | 1 MiB | 1.54 ms | 650.1 MiB/s |
 
 **解释**：`batch_write` 对每个 offset 调一次 `ior_w.prepare()`，即**一个 iov 条目 = 一页**；
-提交后 `wait(min_results=ionum)` 等全部完成。所以每页都有一个 ~1.3–1.6 ms 的固定成本
-（3FS 写路径的元数据 + chunk 分配 + CRAQ 双写），**页越大摊得越薄**。
-56 KiB 页因为数据量太小，固定成本占比极高，才掉到 20 MiB/s。
+提交后 `wait(min_results=ionum)` 等全部完成。所以**每个 iov 有一个固定成本**，
+页越大摊得越薄。56 KiB 页因为数据量太小，固定成本占比极高，才掉到 20 MiB/s。
+
+**机制验证（2026-11-22，`3fs-bench-t2-write-coalesce.py`）**：固定 56 KiB 页、28 MiB，
+只改「每 K 个连续页合并成 1 个 iov」：
+
+| K（页/iov） | iov 数 | 写带宽 | 相对 |
+|---|---|---|---|
+| 1（= 现状） | 512 | 19.5 MiB/s | 1.0× |
+| 2 | 256 | 39.0 | 2.0× |
+| 4 | 128 | 67.2 | 3.4× |
+| 8 | 64 | 101.4 | 5.2× |
+| 16 | 32 | 147.0 | 7.5× |
+| 32 | 16 | 178.0 | 9.1× |
+| 64 | 8 | 224.8 | 11.5× |
+
+带宽**近似线性于 1/iov 数**，且写后逐页读回 512/512 一致 → 合并本身正确。
+所以瓶颈是**每 iov 的提交成本**，不是「每字节慢」。
+
+**同时排除了「chunk 对齐/部分写」解释**（`3fs-bench-t2-chunk-align`，entries=1 串行）：
+64 KiB 完整 chunk 与 56 KiB 部分写都是 **3.47–3.48 ms/iov**，完全一样。
+3FS 最小 chunk 是 64 KiB（`src/storage/chunk_engine/src/types/constants.rs:3`），
+所以 56 KiB 页「小于一个 chunk」**不是**原因。
 
 **已排除的替代解释**：
 - ❌ 不是 `fsync`：实测 `flush()` 只占 3.0–3.3 ms（56 KiB 与 896 KiB 都一样），
@@ -865,14 +902,54 @@ offs_r = offsets[:k] + offsets[k:][-(len(offsets)-k):]   # 前460 + 后52 = 全�
 - ❌ 不是页数：56 KiB × 4096 页仍是 20.8 MiB/s。
 - ✅ 是「每页固定开销」，因为换成大页后每页耗时降到 1.3–1.5 ms 且吞吐线性上升。
 
-> **对 KV-cache 的直接含义**：如果按 Qwen2.5-7B 的 page=16（56 KiB）落盘，
-> **写路径会成为瓶颈（~20 MiB/s）**。要么把 `--page-size` 提到 64/128（224/896 KiB），
-> 要么接受写入慢——但 KV-cache 的写通常发生在 prefill 后，属于延迟敏感路径。
-> **这一条必须在架构评审时明确，不能留到压测后才发现。**
->
-> **p99 交叉验证（见「T2-延迟分位」）**：56 KiB 每页写 p99 = 3.80–4.44 ms，
-> 与中位数 2.66 ms 同量级，**说明这不是被少数慢样本拖低，而是稳定的固定成本**。
-> 因此 `page_size` 的决策依据在两种口径下一致，可以拍板。
+##### ⚠️ 初版由此得出的两条结论都是错的（2026-11-22 修正）
+
+**错误 1：单位。** 初版写「按 Qwen2.5-7B 的 page=16（56 KiB）落盘」——**56 KiB 是 bytes/token，
+不是页大小**。页大小 = `bytes/token × page_size`：
+
+| page_size(token) | Qwen2.5-7B TP=1 | TP=4 | Qwen3-32B TP=4 |
+|---|---|---|---|
+| 16 | **896 KiB** | 224 KiB | 1 MiB |
+| 64（上游推荐） | **3.5 MiB** | 896 KiB | 4 MiB |
+| 128 | 7 MiB | 1.75 MiB | 8 MiB |
+
+源码依据：`--page-size` 是「每页 token 数」（`arg_groups/fields/schedule.py:162`），
+落盘页字节 = `page_size × entry_bytes`（`mem_cache/kv/layout/mha.py:142-143`）。
+**Qwen2.5-7B 默认 `page=16` 落到的是 896 KiB/页，正好是上表 188–378 MiB/s 那一行。**
+
+**错误 2：测量口径。** 上面所有写数据都只用了 **1 个** `Hf3fsUsrBioClient`。
+生产路径是 **`numjobs` 个独立 client + 同尺寸线程池**
+（`storage_hf3fs.py:240-253 / 476-486`，默认 `numjobs=16, entries=8`）。
+单 client 低估写带宽约 **3 倍**。
+
+按生产口径重测（`3fs-bench-t2-write-concurrency.py`，16 路，每用例 512 MiB）：
+
+| 配置 | 页大小 | 实测写带宽 |
+|---|---|---|
+| Qwen2.5-7B TP=1 `page=16` | 896 KiB | **398.8 MiB/s** |
+| Qwen2.5-7B TP=1 `page=64` | 3.5 MiB | **779.3 MiB/s** |
+| Qwen2.5-7B TP=4 `page=16` | 224 KiB | 138.4 MiB/s |
+| Qwen2.5-7B TP=4 `page=64` | 896 KiB | 379.7 MiB/s |
+| 对照 56 KiB（单 client） | 56 KiB | 16.0 MiB/s（j=1）→ 40.7（j=16） |
+| 天花板 对齐 4 MiB | 4 MiB | 809.3 MiB/s |
+
+**并发放大不是线性的**：56 KiB 页 j=1→2 是 1.9×，到 j=16 只有 2.5×（16.0 → 40.7），
+说明存在共享资源上限；但大页仍能线性放大（4 MiB 页 j=16 达 809 MiB/s），
+所以上限是**每 iov 的提交成本**，不是网络/磁盘。
+
+**修正后的结论**：
+
+1. **写路径不是瓶颈**。真实配置 399–779 MiB/s，且写走 `hicache-backup`
+   后台线程 + **无上限队列**（`cache_controller.py:547,1719`），不进请求关键路径。
+2. **`page=64` 仍有收益，但只有约 2 倍**（不是初版说的 3–6 倍），
+   且它是上游官方推荐值（`hf3fs/docs/README.md:63`）。
+3. **「合并连续 iov」这条替代路线不可用于生产**：写吞吐虽线性于 iov 数
+   （K=64 时 11.5×），但元数据分配器 `free_pages.pop()` 在稳态 churn 后
+   使 page_index **完全碎片化**——实测平均连续段长 **1.00**（`3fs-bench-t2-pageindex-runs.py`），
+   冷启动时才是 64.00。故只在空集群有效。
+4. **p99 交叉验证依然有效**：56 KiB 每页写 p99 = 3.80–4.44 ms，与中位数同量级，
+   证明这是稳定的固定成本而非慢样本拖累。但**该页尺寸不对应任何真实模型默认配置**，
+   应作为「压力点上界」解读，不能作为选型依据。
 
 #### T2-元数据层：前缀复用语义 + 泄漏（**语义 9/9 通过，发现 1 个上游缺陷**）
 
@@ -1012,7 +1089,9 @@ for i, (key, prefix_key) in new_keys_to_process:
 1. **写路径的 p99 与中位数同量级（p99/p50 ≈ 1.3–1.9），没有「长尾爆炸」**。
    → 之前的「56 KiB 写只有 ~20 MiB/s」不是靠少数慢样本拖出来的，是**稳定的每页固定成本**。
 2. **56 KiB 的每页写成本在 p99 口径下仍是 3.8–4.4 ms**，与中位口径的 2.66 ms 一致地「差」。
-   → **`page_size` 决策的证据是双口径一致的，可以据此拍板**（不是中位数偶然）。
+   → 该数字本身可靠（不是中位数偶然），但**它不对应任何真实模型的默认页大小**
+     （见 T2.0 单位修正：56 KiB 是 bytes/token，Qwen2.5-7B `page=16` 是 896 KiB）。
+     它的正确用途是「小页压力上界」，**不能**作为选型依据。
 3. **批越大，单次调用越慢但每页越便宜**：56 KiB 从 entries=8 的 4.44 ms/页
    降到 entries=64 的 3.80 ms/页。也就是说加批深度能摊薄一部分固定成本，但**摊不掉量级**。
 4. **896 KiB 的读尾延迟反而分化严重**：entries=32 的读 p50 15.3 / p99 36.9 ms，
@@ -1309,9 +1388,13 @@ p99 1.47 ms），但**那个未归因的跌点必须先解释**，否则生产�
 **但读吞吐的测量本身不稳定**（1.3–3.5 GiB/s 随数据状态波动，§4.3.5），
 所有绝对值必须给 min/中位/max，且只在同会话内做 A/B。
 
-**但 T2 暴露了一个必须在架构上决策的问题**：56 KiB 页的**写路径只有 ~20 MiB/s**
-（每页固定 2.66 ms），比读低 100 倍。KV-cache 落盘发生在 prefill 之后，属延迟敏感路径。
-要么把 `page_size` 提到 ≥512 KiB，要么接受写入瓶颈。见 T2-写路径异常一节。
+**写路径曾被误判为瓶颈，现已拨正**：初版称「56 KiB 页只有 ~20 MiB/s，必须在架构上决策」。
+其中 `56 KiB` 是 **bytes/token** 而非页大小，且只测了 1 个 client。
+按真实模型配置 + 生产默认 16 路并发重测：**Qwen2.5-7B TP=1 `page=16`（896 KiB/页）
+= 398.8 MiB/s，`page=64`（3.5 MiB/页）= 779.3 MiB/s**。
+且写走 `hicache-backup` 后台线程 + 无上限队列，**不进请求关键路径**。
+所以写路径**不是**阻塞项，`page_size` 按上游默认 `64` 起步即可。
+详见 T2-写路径一节与 `3fs-bench-t2-write-concurrency.py`。
 
 ---
 
@@ -1562,6 +1645,9 @@ T0/T1/T2 的全部可执行动作已固化为脚本，机器可重建，不依�
 | `deploy/opic-k8s/scripts/3fs-bench-gc-write.py` | GC 实验的文件写入/删除（`O_DIRECT` + 逐文件 `fsync`；**独立控制文件数与单文件大小**） |
 | `deploy/opic-k8s/scripts/3fs-bench-gc-reclaim.sh` | GC 回收时间对照（pilot/A/B/C + 瞬态 churn，每 15 s 采样 `UsedSize`） |
 | `deploy/opic-k8s/scripts/3fs-bench-gc-churn.sh` | 稳态 churn（跨过 5 min 宽限期，看 `UsedSize` 是平台还是继续涨） |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-write-concurrency.py` | **T2 写路径真实口径**：`numjobs`=1/2/4/8/16 并发 × 真实模型页尺寸（含 TP 切分）→ 得出 399–779 MiB/s，推翻「56 KiB 是页大小」的旧结论 |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-write-coalesce.py` | 写路径机制判定：固定 56 KiB 页，只改「每 K 页合并成 1 个 iov」→ 证明带宽线性于 iov 数（K=64 时 11.5×） |
+| `deploy/opic-k8s/scripts/3fs-bench-t2-pageindex-runs.py` | 合并路线可行性：抽取真实 `RankMetadata` 模拟三种负载 → 稳态 churn 下平均连续段长 **1.00**，故合并不可用于生产 |
 
 ```bash
 # 在 157 上重建镜像
