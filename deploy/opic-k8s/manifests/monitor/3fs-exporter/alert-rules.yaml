@@ -51,3 +51,66 @@ spec:
       annotations:
         summary: "3FS target 有异常"
         description: "节点 {{ $labels.node }} 健康 {{ $value }}/{{ $labels.total }} 个 target 异常。"
+    # ---- 分层存储专项告警（2026-11-22 新增）----
+    # 冷层 = RF=1（表 3），热层 = RF=2（表 1）。同盘共享容量，必须分开盯。
+    - alert: 3FSColdTierChainDegraded
+      expr: |
+        opic_3fs_chains_degraded{replicas="1"} > 0
+      for: 3m
+      labels:
+        severity: critical
+        component: 3fs
+        tier: cold
+      annotations:
+        summary: "冷层（RF=1）有链不完整，该部分 KV 完全不可读"
+        description: >-
+          冷层有 {{ $value }} 条链非 SERVING-FULL。RF=1 没有副本可切，
+          这些链的读会直接返回 kNotAvailable。冷层总链数
+          {{ with printf "opic_3fs_chains_total{replicas=\"1\"}" | query }}{{ . | first | value }}{{ end }}。
+          处置：检查对应 storage target 是否 OFFLINE；评估回退到 layout chainTable 1。
+
+    - alert: 3FSHotTierChainDegraded
+      expr: |
+        opic_3fs_chains_degraded{replicas="2"} > 0
+      for: 5m
+      labels:
+        severity: warning
+        component: 3fs
+        tier: hot
+      annotations:
+        summary: "热层（RF=2）有链降级，但仍有副本可用"
+        description: >-
+          热层有 {{ $value }} 条链非 SERVING-FULL。RF=2 尚有一个副本可读，
+          但已失去故障冗余，需尽快恢复。
+
+    - alert: 3FSColdTierChainMissing
+      expr: |
+        opic_3fs_chains_total{replicas="1"} != 24
+      for: 10m
+      labels:
+        severity: warning
+        component: 3fs
+        tier: cold
+      annotations:
+        summary: "冷层链数异常（期望 24）"
+        description: >-
+          当前 opic_3fs_chains_total{replicas=\"1\"}={{ $value }}，期望 24。
+          链路增删或 chainTable 变更会导致此值变化，确认是否有人改过布局。
+
+    # ---- 冷层容量配额（同盘共享，防冷数据吃光盘）----
+    # 说明：exporter 当前只有节点级磁盘水位。冷层与热层同盘，
+    # 无法按层拆分量；因此这里用「磁盘水位 + 冷层链数」组合提示，
+    # 真正的按层配额需要 target 级 used_size（exporter 正在补，见白皮书 §风险）。
+    - alert: 3FSDiskWatermarkTiered
+      expr: |
+        opic_3fs_disk_usage_ratio > 0.80
+      for: 10m
+      labels:
+        severity: warning
+        component: 3fs
+      annotations:
+        summary: "3FS 数据盘使用率 > 80%（冷热共盘，冷层写入可能是主因）"
+        description: >-
+          节点 {{ $labels.node }} 使用率 {{ $value | humanizePercentage }}。
+          冷层（RF=1）与热层（RF=2）共享同一块 NVMe，冷数据增长会直接挤压热层。
+          处置：优先清理冷层可丢弃的 KV，或调低冷层缓存上限。

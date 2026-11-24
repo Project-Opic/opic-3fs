@@ -46,6 +46,11 @@ type snapshot struct {
 	diskFree     map[string]float64
 	diskCapacity map[string]float64
 	nodesUp      float64
+	// 层别（按 ReplicaCount 区分冷/热）
+	chainCountByReplica map[string]float64 // replica -> 链数
+	chainServingFull    map[string]float64 // replica -> SERVING-FULL 链数
+	chainServingPartial map[string]float64 // replica -> SERVING-PARTIAL 链数
+	chainUnavailable    map[string]float64 // replica -> UNAVAILABLE 链数
 	lastError    string
 	checkedAt    time.Time
 }
@@ -56,6 +61,10 @@ var (
 		targetsTotal: map[string]float64{}, targetsOK: map[string]float64{},
 		diskUsage: map[string]float64{}, diskFree: map[string]float64{},
 		diskCapacity: map[string]float64{},
+		chainCountByReplica: map[string]float64{},
+		chainServingFull:    map[string]float64{},
+		chainServingPartial: map[string]float64{},
+		chainUnavailable:    map[string]float64{},
 	}
 )
 
@@ -132,6 +141,10 @@ func collect() {
 		targetsTotal: map[string]float64{}, targetsOK: map[string]float64{},
 		diskUsage: map[string]float64{}, diskFree: map[string]float64{},
 		diskCapacity: map[string]float64{},
+		chainCountByReplica: map[string]float64{},
+		chainServingFull:    map[string]float64{},
+		chainServingPartial: map[string]float64{},
+		chainUnavailable:    map[string]float64{},
 	}
 
 	// target 状态（每个 target 的 public_state 存于 val，val=1 正常）
@@ -198,6 +211,48 @@ func collect() {
 		nodes++
 	}
 	m.nodesUp = nodes
+
+	// 层别链状态：instance 列 = ReplicaCount（1=冷层 RF=1，2=热层 RF=2）
+	// 这个指标每分钟稳定上报，比 storage.target.used_size 可靠。
+	s, err = chQuery(ctx, `SELECT toString(instance) AS rc, tag, sum(val) AS n
+	  FROM counters WHERE metricName='MgmtdService.ChainStatus'
+	    AND TIMESTAMP > now()-300 GROUP BY rc, tag`)
+	if err != nil {
+		m.lastError = "chainstatus: " + err.Error()
+	} else {
+		for _, r := range parseTSV(s) {
+			if len(r) < 3 {
+				continue
+			}
+			rc, st := r[0], r[1]
+			n, _ := strconv.ParseFloat(r[2], 64)
+			switch st {
+			case "SERVING-FULL":
+				m.chainServingFull[rc] = n
+			case "SERVING-PARTIAL":
+				m.chainServingPartial[rc] = n
+			case "UNAVAILABLE":
+				m.chainUnavailable[rc] = n
+			}
+		}
+	}
+
+	// 层别链总数（用于算比例）
+	s, err2 := chQuery(ctx, `SELECT toString(instance) AS rc, sum(val) AS n
+	  FROM counters WHERE metricName='MgmtdService.ChainCountByReplica'
+	    AND TIMESTAMP > now()-300 GROUP BY rc`)
+	if err2 != nil {
+		m.lastError = "chaincount: " + err2.Error()
+	} else {
+		for _, r := range parseTSV(s) {
+			if len(r) < 2 {
+				continue
+			}
+			n, _ := strconv.ParseFloat(r[1], 64)
+			m.chainCountByReplica[r[0]] = n
+		}
+	}
+
 	m.checkedAt = time.Now()
 	commit(m)
 }
@@ -229,6 +284,29 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	for h, n := range m.diskUsage {
 		b.WriteString("opic_3fs_disk_usage_ratio{node=\"" + h + "\"} " + strconv.FormatFloat(n, 'f', 6, 64) + "\n")
 	}
+	// 层别：按 ReplicaCount 区分冷（RF=1）/热（RF=2）
+	b.WriteString("# HELP opic_3fs_chains_total Total chains by replica count (1=cold RF=1, 2=hot RF=2).\n")
+	b.WriteString("# TYPE opic_3fs_chains_total gauge\n")
+	for rc, n := range m.chainCountByReplica {
+		b.WriteString("opic_3fs_chains_total{replicas=\"" + rc + "\"} " + strconv.FormatFloat(n, 'f', 0, 64) + "\n")
+	}
+	b.WriteString("# HELP opic_3fs_chains_serving_full Chains in SERVING-FULL by replica count.\n")
+	b.WriteString("# TYPE opic_3fs_chains_serving_full gauge\n")
+	for rc, n := range m.chainServingFull {
+		b.WriteString("opic_3fs_chains_serving_full{replicas=\"" + rc + "\"} " + strconv.FormatFloat(n, 'f', 0, 64) + "\n")
+	}
+	b.WriteString("# HELP opic_3fs_chains_degraded Chains NOT fully serving (partial + unavailable) by replica count.\n")
+	b.WriteString("# TYPE opic_3fs_chains_degraded gauge\n")
+	allRC := map[string]struct{}{}
+	for rc := range m.chainCountByReplica { allRC[rc] = struct{}{} }
+	for rc := range m.chainServingFull { allRC[rc] = struct{}{} }
+	for rc := range m.chainServingPartial { allRC[rc] = struct{}{} }
+	for rc := range m.chainUnavailable { allRC[rc] = struct{}{} }
+	for rc := range allRC {
+		deg := m.chainServingPartial[rc] + m.chainUnavailable[rc]
+		b.WriteString("opic_3fs_chains_degraded{replicas=\"" + rc + "\"} " + strconv.FormatFloat(deg, 'f', 0, 64) + "\n")
+	}
+
 	b.WriteString("# HELP opic_3fs_targets_total Total targets per storage node.\n")
 	b.WriteString("# TYPE opic_3fs_targets_total gauge\n")
 	for h, n := range m.targetsTotal {
