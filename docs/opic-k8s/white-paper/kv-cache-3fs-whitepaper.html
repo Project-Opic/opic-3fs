@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>基于单副本 3FS 的 KV-Cache 卸载加速技术白皮书</title>
+<style>
+:root{
+  --ink:#17212f; --muted:#5b6b7e; --line:#e2e8f0; --line-2:#eef2f7;
+  --bg:#f6f8fb; --card:#ffffff; --accent:#0b66c3; --accent-2:#0b3d6b;
+  --accent-soft:#e8f2fd; --warn:#b45309; --warn-soft:#fef3c7;
+  --ok:#047857; --ok-soft:#ecfdf5; --bad:#b91c1c; --bad-soft:#fef2f2;
+  --code-bg:#0f172a; --code-ink:#e2e8f0; --side:296px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;color:var(--ink);background:var(--bg);
+  font:15px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+#progress{position:fixed;top:0;left:var(--side);right:0;height:3px;background:transparent;z-index:60}
+#progress>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#0b66c3,#38bdf8);transition:width .1s linear}
+aside{position:fixed;top:0;left:0;bottom:0;width:var(--side);background:#fff;border-right:1px solid var(--line);
+  overflow-y:auto;overscroll-behavior:contain;z-index:50}
+aside::-webkit-scrollbar{width:8px}
+aside::-webkit-scrollbar-thumb{background:#d7e0ea;border-radius:8px}
+.brand{padding:22px 22px 18px;background:linear-gradient(135deg,#0b3d6b,#0b66c3);color:#fff}
+.brand-kicker{font-size:11px;letter-spacing:2.4px;text-transform:uppercase;color:#bfdbfe;font-weight:600}
+.brand-title{font-size:19px;font-weight:700;margin-top:6px;letter-spacing:.4px}
+.brand-sub{font-size:12.5px;color:#dbeafe;margin-top:6px;line-height:1.55}
+.brand-ver{display:inline-block;margin-top:12px;font-size:11.5px;background:rgba(255,255,255,.16);
+  border:1px solid rgba(255,255,255,.24);border-radius:999px;padding:3px 10px}
+nav.toc{padding:14px 10px 28px}
+nav.toc a{display:block;position:relative;padding:6px 12px 6px 14px;margin:1px 0;color:#2b3a4d;
+  text-decoration:none;font-size:13.5px;border-left:3px solid transparent;border-radius:0 6px 6px 0;line-height:1.45}
+nav.toc a:hover{background:#f4f8fc;color:var(--accent)}
+nav.toc a.sub{padding-left:30px;font-size:12.5px;color:#5b6b7e}
+nav.toc a.active{background:var(--accent-soft);color:var(--accent);border-left-color:var(--accent);font-weight:600}
+main{margin-left:var(--side);padding:48px 58px 90px;max-width:1080px}
+h1{font-size:30px;line-height:1.35;margin:0 0 6px}
+h1+blockquote{margin-top:10px}
+h2{font-size:22px;border-bottom:2px solid var(--line-2);padding-bottom:8px;margin:46px 0 16px;scroll-margin-top:18px}
+h2{color:var(--accent-2)}
+h3{font-size:17px;margin:30px 0 10px;scroll-margin-top:18px}
+p{margin:10px 0}
+strong{color:var(--accent-2)}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px;background:#fff;
+  border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th{background:var(--accent-2);color:#fff;text-align:left;padding:9px 12px;font-weight:600}
+td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:top}
+tr:nth-child(even) td{background:#fafcff}
+code{background:#eef3f9;border-radius:4px;padding:1px 6px;font-size:12.5px;font-family:"SF Mono",Menlo,Consolas,monospace}
+pre{background:var(--code-bg);color:var(--code-ink);padding:16px 18px;border-radius:10px;overflow-x:auto;line-height:1.6}
+pre code{background:none;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:12px 16px;background:var(--accent-soft);border-left:4px solid var(--accent);
+  border-radius:0 8px 8px 0;color:#1e3a5f}
+blockquote strong{color:var(--accent-2)}
+hr{border:none;border-top:1px solid var(--line-2);margin:34px 0}
+figure{margin:18px 0;text-align:center}
+figure img{max-width:100%;border:1px solid var(--line);border-radius:10px;background:#fff}
+figcaption{font-size:12.5px;color:var(--muted);margin-top:6px}
+ul,ol{margin:8px 0;padding-left:26px}
+li{margin:4px 0}
+li.chk{list-style:none;margin-left:-20px}
+@media print{
+  aside{display:none}
+  main{margin:0;padding:20px}
+  #progress{display:none}
+  body{background:#fff}
+  a{color:inherit}
+  pre,blockquote,table{page-break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<div id="progress"><i id="bar"></i></div>
+<aside><div class="brand"><div class="brand-kicker">WHITE PAPER</div><div class="brand-title">单副本 3FS · KV-Cache 卸载加速</div><div class="brand-sub">技术白皮书 v1.0</div><div class="brand-ver">2026-11-24 · 内部</div></div>
+<nav class="toc">
+<a class="" href="#基于单副本-3fs-的-kv-cache-卸载加速技术白皮书">基于单副本 3FS 的 KV-Cache 卸载加速技术白皮书</a>
+<a class="" href="#目录">目录</a>
+<a class="" href="#1-3fs-全景-架构-数据通路与关键机制">1. 3FS 全景：架构、数据通路与关键机制</a>
+<a class="sub" href="#1-1-什么是-3fs-本白皮书的-3fs">1.1 什么是 3FS / 本白皮书的 3FS</a>
+<a class="sub" href="#1-2-集群拓扑">1.2 集群拓扑</a>
+<a class="sub" href="#1-3-三个决定本方案形态的-3fs-机制">1.3 三个决定本方案形态的 3FS 机制</a>
+<a class="sub" href="#1-4-为什么必须用-usrbio">1.4 为什么必须用 USRBIO</a>
+<a class="" href="#2-kv-cache-卸载的技术要点分析">2. KV-Cache 卸载的技术要点分析</a>
+<a class="sub" href="#2-1-kv-cache-是什么-为什么需要二级存储">2.1 KV-Cache 是什么、为什么需要二级存储</a>
+<a class="sub" href="#2-2-sglang-的-hicache-3fs-插件结构">2.2 SGLang 的 HiCache + 3FS 插件结构</a>
+<a class="sub" href="#2-3-卸载方案的三个技术要点">2.3 卸载方案的三个技术要点</a>
+<a class="sub" href="#2-4-冷热分层的设计与取舍">2.4 冷热分层的设计与取舍</a>
+<a class="" href="#3-源码逆向与技术解析">3. 源码逆向与技术解析</a>
+<a class="sub" href="#3-1-副本机制逆向">3.1 副本机制逆向</a>
+<a class="sub" href="#3-2-客户端并发与-iov-资源逆向">3.2 客户端并发与 iov 资源逆向</a>
+<a class="sub" href="#3-3-写路径机制归因">3.3 写路径机制归因</a>
+<a class="sub" href="#3-4-元数据缺陷-上游-已修复">3.4 元数据缺陷（上游、已修复）</a>
+<a class="" href="#4-源码编译">4. 源码编译</a>
+<a class="sub" href="#4-1-构建环境">4.1 构建环境</a>
+<a class="sub" href="#4-2-编译步骤-已实测从零可重建">4.2 编译步骤（已实测从零可重建）</a>
+<a class="sub" href="#4-3-opic-相对上游的构建兼容改动">4.3 OPIC 相对上游的构建兼容改动</a>
+<a class="sub" href="#4-4-镜像构建">4.4 镜像构建</a>
+<a class="" href="#5-部署">5. 部署</a>
+<a class="sub" href="#5-1-生产集群-既有的-3fs-本体">5.1 生产集群（既有的 3FS 本体）</a>
+<a class="sub" href="#5-2-冷热分层-本白皮书二开新增-已执行">5.2 冷热分层（本白皮书二开新增，已执行）</a>
+<a class="sub" href="#5-3-推理-pod-d4-形态-镜像自带-fuse-客户端">5.3 推理 Pod（D4 形态：镜像自带 fuse 客户端）</a>
+<a class="" href="#6-测试验证-完整过程">6. 测试验证（完整过程）</a>
+<a class="sub" href="#6-1-软件硬件环境">6.1 软件硬件环境</a>
+<a class="sub" href="#6-2-方案要点与测试案例设计">6.2 方案要点与测试案例设计</a>
+<a class="sub" href="#6-3-配置脚本与案例步骤">6.3 配置脚本与案例步骤</a>
+<a class="sub" href="#6-4-测试执行脚本与截图">6.4 测试执行脚本与截图</a>
+<a class="sub" href="#6-5-分析结论-测试层面的-6-条硬结论">6.5 分析结论（测试层面的 6 条硬结论）</a>
+<a class="" href="#7-性能压测与结果分析">7. 性能压测与结果分析</a>
+<a class="sub" href="#7-1-全链路性能总览-分层前的关键基准-全部实测">7.1 全链路性能总览（分层前的关键基准，全部实测）</a>
+<a class="sub" href="#7-2-分层-offload-读写对比-本白皮书核心增量">7.2 分层 offload 读写对比（本白皮书核心增量）</a>
+<a class="sub" href="#7-3-结果分析-为什么冷层写更快">7.3 结果分析（为什么冷层写更快）</a>
+<a class="sub" href="#7-4-关键陷阱-冷层链数必须匹配并发-结论反转过">7.4 ⚠️ 关键陷阱：冷层链数必须匹配并发（结论反转过）</a>
+<a class="sub" href="#7-5-与单副本故障代价的权衡">7.5 与单副本故障代价的权衡</a>
+<a class="" href="#8-技术准入总结-风险分析与措施">8. 技术准入总结、风险分析与措施</a>
+<a class="sub" href="#8-1-技术准入总结">8.1 技术准入总结</a>
+<a class="sub" href="#8-2-风险分析与措施">8.2 风险分析与措施</a>
+<a class="sub" href="#8-3-分层告警-已实现">8.3 分层告警（已实现）</a>
+<a class="" href="#9-二次定开-二开-工作计划">9. 二次定开（二开）工作计划</a>
+<a class="sub" href="#9-1-已完成-2026-11-21-11-24">9.1 已完成（2026-11-21 ~ 11-24）</a>
+<a class="sub" href="#9-2-近期-上-gpu-后-第一批">9.2 近期（上 GPU 后，第一批）</a>
+<a class="sub" href="#9-3-中期-稳定性与运维闭环">9.3 中期（稳定性与运维闭环）</a>
+<a class="sub" href="#9-4-远期-能力扩展">9.4 远期（能力扩展）</a>
+<a class="sub" href="#9-5-里程碑">9.5 里程碑</a>
+<a class="" href="#10-附录">10. 附录</a>
+<a class="sub" href="#附录-a-可复现脚本清单">附录 A：可复现脚本清单</a>
+<a class="sub" href="#附录-b-数字产出核对">附录 B：数字产出核对</a>
+<a class="sub" href="#附录-c-术语表">附录 C：术语表</a>
+</nav></aside>
+<main>
+<h1 id="基于单副本-3fs-的-kv-cache-卸载加速技术白皮书">基于单副本 3FS 的 KV-Cache 卸载加速技术白皮书</h1>
+<blockquote><strong>版本</strong>：v1.0　<strong>日期</strong>：2026-11-24　<strong>密级</strong>：内部<br><br><strong>一句话定位</strong>：在 OPIC 智算底座的 3FS 文件系统上，以 <strong>USRBIO 用户态 RDMA 路径</strong> 为<br>KV-Cache（SGLang HiCache）做二级卸载，并通过 <strong>冷热分层（RF=2 / RF=1）</strong> 在「省一半<br>NVMe 容量 + 写性能提升 36%」与「可控可靠性损失」之间取得工程可接受的平衡。<br><br><strong>适用的读者</strong>：技术评审专家、存储/推理开发、运维 SRE、投产负责人。<br><br><strong>本文的数字纪律</strong>：标注「实测」的值全部来自 opic-3fs 集群 2026-11-21 ~ 11-22 的采集，<br>唯一数据源是 [<code>../deliverable/measurements.json</code>](../deliverable/measurements.json)；<br>「推导」值由结构/公式推出；图表由脚本从同一 JSON 生成，不手抄数字。</blockquote>
+<hr>
+<h2 id="目录">目录</h2>
+<ol><li>3FS 全景：架构、数据通路与关键机制</li><li>KV-Cache 卸载的技术要点分析</li><li>源码逆向与技术解析</li><li>源码编译</li><li>部署</li><li>测试验证（完整过程）</li><li>性能压测与结果分析</li><li>技术准入总结、风险分析与措施</li><li>二次定开（二开）工作计划</li><li>附录</li></ol>
+<hr>
+<h2 id="1-3fs-全景-架构-数据通路与关键机制">1. 3FS 全景：架构、数据通路与关键机制</h2>
+<h3 id="1-1-什么是-3fs-本白皮书的-3fs">1.1 什么是 3FS / 本白皮书的 3FS</h3>
+<p>3FS（Fire-Flyer File System，deepseek-ai/3FS）是一个<strong>面向 AI 智算集群的分布式文件系统</strong>，</p>
+<p>把多节点 NVMe-SSD 池化为一个 POSIX 命名空间，数据面走 <strong>eRDMA/RoCE</strong>，控制面走 FDB</p>
+<p>（FoundationDB）。</p>
+<p>本白皮书基于 OPIC 发行版，要点：</p>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>源码基线</td><td><code>deepseek-ai/3FS</code> main <code>1aabc71</code>（2026-11-08）+ 容器化 fork 补丁</td></tr><tr><td>编译基线</td><td><code>oe-487d710</code>（openEuler 24.03 + clang 17）</td></tr><tr><td>集群 ReleaseVersion</td><td><code>250228-dev-1-999999-487d710d</code></td></tr><tr><td>规模</td><td>3 节点 × 4 vCPU / 15 GiB；96 targets / 48 chains</td></tr><tr><td>副本</td><td>ChainTable 1 为 <strong>RF=2</strong>（48 链）；ChainTable 3 为 <strong>RF=1</strong>（24 链，冷层，二开新增）</td></tr></tbody></table>
+<h3 id="1-2-集群拓扑">1.2 集群拓扑</h3>
+<pre><code class="lang-">                 ┌──────────── 业务网 10.0.0.0/24 ────────────┐
+                 │                                            │
+   master-01 10.0.0.59      master-02 10.0.0.60      master-03 10.0.0.61
+   4vCPU/15GiB              4vCPU/15GiB             4vCPU/15GiB
+   - mgmtd/meta/storage     - mgmtd/meta/storage    - mgmtd/meta/storage
+   - fuse DS                - fuse DS               - fuse DS
+                 │              │                       │
+                 └──── eRDMA 200G (erdma_0, mtumax 1024) ┘
+   磁盘: nvme2n1→/mnt/data0, nvme3n1→/mnt/data1（生产 3FS），nvme1n1→/data（PG/minio/...）
+   控制/部署入口: 157 (10.26.8.157)</code></pre>
+<h3 id="1-3-三个决定本方案形态的-3fs-机制">1.3 三个决定本方案形态的 3FS 机制</h3>
+<p><strong>机制 A：副本由服务端 chain 复制完成，客户端只写 HEAD。</strong></p>
+<p>写入到达链首（HEAD）target 后，服务端沿链 forward 到后继，逐跳校验 checksum，</p>
+<p>链尾返回 <code>kNoSuccessorTarget</code> 表示正常结束（<code>src/storage/service/TargetMap.cc:17-18</code>）。</p>
+<p>→ 因此<strong>副本数 = 链内 target 数</strong>，且写放大与副本数成正比。</p>
+<p><strong>实测</strong>：客户端写 8 GiB → 三节点磁盘净增 <strong>16.206 GiB</strong>，写放大 <strong>2.026</strong></p>
+<p>（<code>/proc/diskstats</code> 前后差分，与 RF=2 结构高度吻合）；RF=1 应为 ≈1.0（推导值）。</p>
+<p>写入 2 GiB 文件时 <code>UsedSize</code> 增 4 GiB 是同一机制的第二个独立证据。</p>
+<p><strong>机制 B：读只访问一个 SERVING 副本。</strong></p>
+<p>客户端按 target 选择策略从 <code>servingTargets</code> 中挑一个副本读</p>
+<p>（<code>src/client/storage/TargetSelection.cc:20-35</code>）；当 <code>servingTargets</code> 为空时</p>
+<p><strong>直接返回 <code>kNotAvailable</code>，无降级路径</strong>（<code>StorageClientImpl.cc:597-606</code>）。</p>
+<p><strong>机制 C：删除 ≠ 空间立即回来。</strong></p>
+<p>存储删除后进入 GC 队列，固定 <strong>5 分钟宽限期</strong>（<code>gc_file_delay=5min</code>，源码</p>
+<p><code>src/meta/base/Config.h:27</code>）后才真正回收。回收是<strong>台阶式跳变</strong>而非线性下降</p>
+<p>（2 GiB 场景：5.00→4.00→3.46→0.00 GiB）。</p>
+<p>稳态待回收量 ≈ <code>删除速率 × 5 min × RF</code>：</p>
+<table><thead><tr><th>数据量 / 文件数</th><th>回收耗时</th></tr></thead><tbody><tr><td>256 MiB / 256</td><td><strong>319 s</strong></td></tr><tr><td>1 GiB / 1 024</td><td><strong>319 s</strong></td></tr><tr><td>4 GiB / 4 096</td><td><strong>319 s</strong></td></tr><tr><td>4 GiB（4 MiB/文件）/ 1 024</td><td><strong>318 s</strong></td></tr></tbody></table>
+<p>稳态 churn（3.82 GiB/min 写+删，28 轮）：平台 <strong>38.1–40.0 GiB</strong>（预测 38.2，误差 4.7%），</p>
+<p>停止后 <strong>305 s</strong> 排空 → <strong>GC 跟得上</strong>。</p>
+<blockquote>三个机制叠加，决定了本白皮书的两个核心决策：<br>① KV-Cache 卸载必须走 USRBIO（见 §2）；② 容量优化用「冷热分层」而非整体降副本（见 §8）。</blockquote>
+<h3 id="1-4-为什么必须用-usrbio">1.4 为什么必须用 USRBIO</h3>
+<p>3FS 普通挂载路径是 FUSE 内核转发；USRBIO 是<strong>用户态直通</strong>：</p>
+<table><thead><tr><th>对比（4 KiB 随机读，实测）</th><th>qd=1</th><th>qd=16</th><th>qd=32</th></tr></thead><tbody><tr><td>USRBIO IOPS</td><td>2 378</td><td>28 200</td><td><strong>49 200</strong></td></tr><tr><td>FUSE IOPS</td><td>2 403</td><td>5 005</td><td>4 938</td></tr><tr><td>USRBIO p99</td><td>1.05 ms</td><td>1.25 ms</td><td>1.47 ms</td></tr><tr><td>FUSE p99</td><td>0.76 ms</td><td>5.47 ms</td><td>11.1 ms</td></tr></tbody></table>
+<p>→ <strong>低并发无差异（1.0×），高并发 10.0×</strong>。USRBIO qd 1→32 提升 <strong>20.7×</strong>，</p>
+<p>FUSE 仅 <strong>2.05×</strong> 且已饱和。KV-Cache 是 page 级随机读密集型负载，</p>
+<p>并发高，FUSE 路径撑不住。尾延迟同向：qd=32 时 USRBIO p99 1.47 ms vs FUSE 11.1 ms（<strong>7.5×</strong>）。</p>
+<figure><img src="../deliverable/figs/fig01-usrbio-vs-fuse.svg" alt="USRBIO vs FUSE"><figcaption>USRBIO vs FUSE</figcaption></figure>
+<p><strong>USRBIO 的四条硬前提</strong>（全部踩过坑）：</p>
+<table><thead><tr><th>#</th><th>前提</th><th>不满足时</th></tr></thead><tbody><tr><td>1</td><td>基座 glibc ≥ 2.38</td><td><code>libhf3fs_api_shared.so</code> 加载失败</td></tr><tr><td>2</td><td><code>/dev/shm</code> 足够大（公式见 §6.3）</td><td>构造期异常 / 使用期 SIGSEGV</td></tr><tr><td>3</td><td>RDMA provider 从宿主挂入</td><td>驱动不匹配</td></tr><tr><td>4</td><td><code>max_sge=1</code></td><td><code>InvalidConfig</code></td></tr></tbody></table>
+<hr>
+<h2 id="2-kv-cache-卸载的技术要点分析">2. KV-Cache 卸载的技术要点分析</h2>
+<h3 id="2-1-kv-cache-是什么-为什么需要二级存储">2.1 KV-Cache 是什么、为什么需要二级存储</h3>
+<p>Transformer 推理的 KV-Cache 是<strong>每 token 每层</strong>的 K/V 张量，随序列长度线性增长。</p>
+<p>对 Qwen2.5-7B：</p>
+<pre><code class="lang-">bytes/token = 2(K,V) × layers × kv_heads/tp × head_dim × dtype_bytes
+            = 2 × 28 × 4 × 128 × 2 = 57 344 B = 56 KiB/token</code></pre>
+<table><thead><tr><th>page_size(token)</th><th>页大小 TP=1</th><th>页大小 TP=4</th><th>Qwen3-32B TP=4</th></tr></thead><tbody><tr><td>16</td><td>896 KiB</td><td>224 KiB</td><td>1 MiB</td></tr><tr><td>64（上游推荐）</td><td>3.5 MiB</td><td>896 KiB</td><td>4 MiB</td></tr><tr><td>128</td><td>7 MiB</td><td>1.75 MiB</td><td>8 MiB</td></tr></tbody></table>
+<blockquote>⚠️ 单位正交性（真实踩坑）：<code>page_size</code> 是「每页 token 数」，页字节 =<br><code>bytes_per_token × page_size</code>。任何把「56 KiB（=bytes/token）」当成页大小的做法都会<br>把结论放大 16 倍。源码依据：<code>arg_groups/fields/schedule.py:162</code> 与<br><code>mem_cache/kv/layout/mha.py:142-143</code>。</blockquote>
+<p>GPU 显存有限，长上下文 / 多路复用时 KV 必须被<strong>换出（offload）到 CPU 内存或磁盘</strong>。</p>
+<p>本白皮书把 <strong>NVMe 上的 3FS 作为二级存储</strong>，目标是从可用性、容量与成本三个维度扩展</p>
+<p>推理服务的 KV 容量。</p>
+<h3 id="2-2-sglang-的-hicache-3fs-插件结构">2.2 SGLang 的 HiCache + 3FS 插件结构</h3>
+<p>SGLang（<code>MemKV / HostKVCache / HiCacheStorage</code> 三层）中的卸载路径：</p>
+<pre><code class="lang-">推理引擎 scheduler
+   │  (page grade) host 池不足时
+   ▼
+HiCacheStorage (存储抽象)
+   │  batch_get / batch_set …
+   ▼
+HiCacheHF3FS (storage_hf3fs.py)
+   │  - 元数据服务（mini_3fs_metadata_server）分配 page_index
+   │  - numjobs 个 Hf3fsUsrBioClient + 同尺寸线程池
+   ▼
+Hf3fsUsrBioClient (hf3fs_usrbio_client.py)
+   │  /dev/shm 建 iov → 挂载点 symlink → ioring prepare/submit/wait
+   ▼
+fuse daemon (hf3fs_fuse_main) → StorageClient → eRDMA → targets</code></pre>
+<p><strong>关键设计参数（读源码所得）：</strong></p>
+<table><thead><tr><th>参数</th><th>生产默认</th><th>作用</th></tr></thead><tbody><tr><td><code>numjobs</code></td><td>16</td><td>并行的 client 数，每个 client 有<strong>独立的 iov/ioring 与 shm</strong></td></tr><tr><td><code>entries</code></td><td>8</td><td>单次 <code>batch_write/read</code> 的最大页数（批深度）</td></tr><tr><td><code>bytes_per_page</code></td><td>配置 JSON 给出</td><td>必须与 <code>--page-size</code> 一致，否则读回偏移错位</td></tr></tbody></table>
+<p><strong>两条路径的阻塞属性（决定性能指标的关注点）：</strong></p>
+<table><thead><tr><th>路径</th><th>代码位置</th><th>是否阻塞请求</th></tr></thead><tbody><tr><td>写（backup）</td><td><code>cache_controller.py:1719</code> hicache-backup 线程 + <strong>无上限队列</strong></td><td>❌ 不进关键路径</td></tr><tr><td>读（prefetch 命中）</td><td><code>cache_controller.py:1581-1592</code> 查询 → <code>1631-1639</code> 判决</td><td>✅ <strong>进请求判决</strong></td></tr></tbody></table>
+<h3 id="2-3-卸载方案的三个技术要点">2.3 卸载方案的三个技术要点</h3>
+<ol><li><strong>读比写更该较真</strong>：写慢只是队列变长；读命中查询慢会拖累「是否 revoke」的</li></ol>
+<p>判决，直接进 TTFT。</p>
+<ol><li><strong>读尾延迟由 <code>entries</code> 决定，不由页大小决定</strong>：同一 896 KiB 页，<code>entries</code> 32 → 8，</li></ol>
+<p>读 p99 从 37.6ms → 8.75ms（生产并发实测）。</p>
+<ol><li><strong>页大小决策只看写与显存</strong>：读带宽与页大小基本无关（1.42–1.47 GiB/s，j=16）。</li></ol>
+<h3 id="2-4-冷热分层的设计与取舍">2.4 冷热分层的设计与取舍</h3>
+<table><thead><tr><th>层</th><th>chainTable</th><th>副本</th><th>链数</th><th>目录</th><th>内容</th></tr></thead><tbody><tr><td>热层</td><td>1</td><td><strong>RF=2</strong></td><td>48</td><td><code>/kvhot</code></td><td>高频命中、长上下文、重算代价高</td></tr><tr><td>冷层</td><td>3（二开新增）</td><td><strong>RF=1</strong></td><td>24</td><td><code>/kvcold</code></td><td>可重建、低价值、短生命周期</td></tr></tbody></table>
+<p><strong>分层的实质</strong>：省的是<strong>副本数</strong>（容量/磨损减半），<strong>不是故障域隔离</strong>（冷热同盘同节点）。</p>
+<table><thead><tr><th>维度</th><th>改善</th><th>说明</th></tr></thead><tbody><tr><td>容量利用率</td><td>✅</td><td>冷层 1 份 vs 热层 2 份</td></tr><tr><td>SSD 磨损</td><td>✅</td><td>冷层只落 1 份</td></tr><tr><td>写带宽</td><td>✅</td><td>少一次 HEAD→TAIL forward（实测冷层峰值 780 vs 572 MiB/s）</td></tr><tr><td><strong>故障域隔离</strong></td><td>❌</td><td>同盘，节点挂了都不可用</td></tr><tr><td><strong>容量隔离</strong></td><td>❌</td><td>同盘共享，冷数据失控会挤压热层 → 需要告警（见 §8）</td></tr></tbody></table>
+<hr>
+<h2 id="3-源码逆向与技术解析">3. 源码逆向与技术解析</h2>
+<blockquote>以下每一条都对应一个<strong>真实改过结论</strong>的源码事实。白皮书强调「逆向结论必须能落到<br><code>文件:行</code>」，评审时请以此为准。</blockquote>
+<h3 id="3-1-副本机制逆向">3.1 副本机制逆向</h3>
+<table><thead><tr><th>结论</th><th>源码依据</th></tr></thead><tbody><tr><td>副本数 = 链内 target 数</td><td><code>src/mgmtd/background/MgmtdMetricsUpdater.cc:210</code> <code>replicaCount = ci.targets.size()</code></td></tr><tr><td>写沿链 forward + checksum 校验</td><td><code>src/storage/service/StorageOperator.cc:449-485</code></td></tr><tr><td>链尾正常结束（非错误）</td><td><code>src/storage/service/TargetMap.cc:17-18</code> <code>kNoSuccessorTarget</code></td></tr><tr><td>读只从 servingTargets 挑</td><td><code>src/client/storage/TargetSelection.cc:20-35</code></td></tr><tr><td>无 serving target 直接 hard-fail</td><td><code>src/client/storage/StorageClientImpl.cc:597-606</code> <code>kNotAvailable</code></td></tr><tr><td>链内容不可修改、无 remove-chain</td><td><code>SetChainsOperation.cc:82</code> <code>ensureChainNotChanged</code>；<code>admin_cli help</code> 实测</td></tr><tr><td><strong>不校验节点亲和性</strong></td><td><code>SetChainsOperation.cc:84-92</code> （只查 targetId 重复）</td></tr></tbody></table>
+<p><strong>本集群 48 条链的布局实测</strong>（<code>list-targets</code> 96 行全量分析）：</p>
+<table><thead><tr><th>布局维度</th><th>实测值</th></tr></thead><tbody><tr><td>跨节点链</td><td><strong>48/48（100%）</strong>，同节点双副本 0</td></tr><tr><td>同盘双副本</td><td><strong>0</strong></td></tr><tr><td>每节点 target</td><td>32/32/32（每盘 16）</td></tr><tr><td>链长分布</td><td>全部 2（<code>Counter({2: 48})</code>）</td></tr><tr><td>节点映射</td><td>Node 10000→master-03，10001→master-02，10002→master-01</td></tr></tbody></table>
+<blockquote>⚠️ 源码<strong>不强制</strong>跨节点：<code>checkChains</code> 只查 targetId 重复<br>（<code>SetChainsOperation.cc:84-92</code>）。当前健康布局是部署时的手工结果，<br><strong>没有任何机制阻止未来建出同节点双副本的『假 RF=2』</strong>，建链流程应加一道校验。</blockquote>
+<h3 id="3-2-客户端并发与-iov-资源逆向">3.2 客户端并发与 iov 资源逆向</h3>
+<ul><li>每个 client 构造时 <code>create</code> 两块 shm（读/写），大小各 <code>bytes_per_page × entries</code></li></ul>
+<p>（<code>hf3fs_usrbio_client.py:88-93</code>）；生产用 <code>numjobs</code> 个 client（<code>storage_hf3fs.py:240-253</code>）。</p>
+<p><strong>由此推出 <code>/dev/shm</code> 容量公式（曾写错 16 倍，已修正）：</strong></p>
+<pre><code class="lang-">常驻 shm = 2 × bytes_per_page × entries × numjobs</code></pre>
+<table><thead><tr><th>配置</th><th>旧公式（漏 numjobs）</th><th>真实需求</th></tr></thead><tbody><tr><td>Qwen2.5-7B TP=1 page=16（896 KiB）</td><td>14 MiB</td><td><strong>224 MiB</strong></td></tr><tr><td>Qwen2.5-7B TP=1 page=64（3.5 MiB）</td><td>56 MiB</td><td><strong>896 MiB</strong></td></tr><tr><td>Qwen3-32B TP=8 page=64（16 MiB）</td><td>256 MiB</td><td><strong>4 096 MiB</strong></td></tr></tbody></table>
+<p>实测边界（1 GiB shm / 896 KiB / entries=8）：第 <strong>74</strong> 个 client 成功（1036 MiB）、</p>
+<p>第 <strong>75</strong> 个失败（1050 MiB），与公式吻合到 1 个 client。</p>
+<h3 id="3-3-写路径机制归因">3.3 写路径机制归因</h3>
+<p><strong>固定 56 KiB 页、28 MiB 总量，只改「每 K 页合成 1 个 iov」：</strong></p>
+<table><thead><tr><th>K（页/iov）</th><th>iov 数</th><th>写带宽</th><th>倍数</th></tr></thead><tbody><tr><td>1</td><td>512</td><td>19.5 MiB/s</td><td>1.0×</td></tr><tr><td>8</td><td>64</td><td>101.4</td><td>5.2×</td></tr><tr><td>32</td><td>16</td><td>178.0</td><td>9.1×</td></tr><tr><td>64</td><td>8</td><td>224.8</td><td><strong>11.5×</strong></td></tr></tbody></table>
+<p>→ <strong>瓶颈是「每个 iov 的提交成本」</strong>（元数据 + chunk 分配 + CRAQ 链上复制），</p>
+<p>不是「页小于 chunk」：64 KiB 完整 chunk 与 56 KiB 部分写在 entries=1 时同为</p>
+<p>3.47–3.48 ms/iov。</p>
+<p><strong>被否掉的优化路线</strong>：既然瓶颈是 iov 数，「合并连续页」似乎可绕过 page_size。</p>
+<p>但元数据分配器 <code>free_pages.pop()</code> 在稳态 churn 后使 page_index <strong>完全碎片化</strong></p>
+<p>（实测平均连续段长 <strong>1.00</strong>，冷启动才是 64.00）→ 只对空集群有效，生产不可用。</p>
+<h3 id="3-4-元数据缺陷-上游-已修复">3.4 元数据缺陷（上游、已修复）</h3>
+<p><code>mini_3fs_metadata_server</code> 页面打满后对空字典 <code>popitem()</code> → <code>KeyError</code> → <strong>HTTP 500</strong>；</p>
+<p>另见 <code>reserve</code> 后未 <code>confirm</code> 的页永久泄漏。补丁改为返回 <code>(False, -1)</code> 背压 + pending</p>
+<p>TTL 回收（客户端只判 <code>idx &gt;= 0</code>，零改动）；单元测试 29/29。</p>
+<hr>
+<h2 id="4-源码编译">4. 源码编译</h2>
+<h3 id="4-1-构建环境">4.1 构建环境</h3>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>源码基线</td><td><code>deepseek-ai/3FS</code> main <code>1aabc71</code>（2026-11-08，14 submodule）+ 容器化 fork</td></tr><tr><td>镜像基线</td><td><code>oe-487d710</code>（本仓库 487d710 + OPIC 构建提交）</td></tr><tr><td>OS</td><td>openEuler 24.03-LTS-SP1</td></tr><tr><td>编译器</td><td>clang/clang++ 17.0.6 + lld</td></tr><tr><td>构建</td><td>cmake 3.27.9 + ninja，<code>RelWithDebInfo</code></td></tr><tr><td>Rust</td><td>1.86.0</td></tr><tr><td>系统依赖</td><td>FDB client 7.1.61（官方 deb 解包）、libfuse 3.16.2（meson）、libibverbs、jemalloc、gperftools、libaio、zstd、snappy 等</td></tr><tr><td>产物</td><td><code>build/bin/{mgmtd_main,meta_main,storage_main,admin_cli,hf3fs_fuse_main}</code></td></tr></tbody></table>
+<h3 id="4-2-编译步骤-已实测从零可重建">4.2 编译步骤（已实测从零可重建）</h3>
+<pre><code class="lang-bash">git clone --recursive https://github.com/Project-Opic/opic-3fs.git
+cd opic-3fs
+git submodule update --init --recursive
+./patches/apply.sh                          # folly / rocksdb 幂等补丁
+
+cmake -S . -B build \
+  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DSHUFFLE_METHOD=g++11
+
+cmake --build build --parallel 4 \
+  --target mgmtd_main meta_main storage_main admin_cli hf3fs_fuse_main</code></pre>
+<p><strong>编译耗时</strong>（实测，4C/15G）：首次全量约 <strong>70–90 分钟</strong>；增量重编服务端组件约</p>
+<p><strong>15–25 分钟</strong>。产物自检：</p>
+<pre><code class="lang-bash">ls -la build/bin/{mgmtd_main,meta_main,storage_main,admin_cli,hf3fs_fuse_main}
+build/bin/admin_cli --version        # 期望打印 oe-487d710</code></pre>
+<p>Rust crate（chunk_engine/trash_cleaner）由 cmake <code>AddCrate</code> 自动触发，无需手动 <code>cargo build</code>。</p>
+<h3 id="4-3-opic-相对上游的构建兼容改动">4.3 OPIC 相对上游的构建兼容改动</h3>
+<ol><li>删除 <code>-fcoroutines-ts</code>（clang 17 已移除该选项，保留会让 try_compile 全失败）。</li><li>顶层 <code>-Wall -Wextra</code>（去掉 <code>-Werror</code>/<code>-Wpedantic</code>，避免 clang 17 新告警中断编译）。</li><li>rocksdb 自身的 <code>-Werror</code> 由流水线 sed 处理。</li></ol>
+<h3 id="4-4-镜像构建">4.4 镜像构建</h3>
+<pre><code class="lang-bash">bash deploy/opic-k8s/scripts/build-3fs-images.sh       # 服务端组件镜像
+bash deploy/opic-k8s/scripts/sync-mirror.sh            # 内网 registry
+bash deploy/opic-k8s/scripts/3fs-bench-image.sh        # 压测镜像（含 torch CPU）</code></pre>
+<p><strong>镜像产物</strong>（<code>registry.opic-dev.ccoe.vip:18700/opic/</code>）：</p>
+<table><thead><tr><th>镜像</th><th>Tag</th><th>内容</th></tr></thead><tbody><tr><td>3FS 组件</td><td><code>3fs-{mgmtd,meta,storage,fuse,admin-cli,init}:oe-487d710</code></td><td>服务端 + fuse</td></tr><tr><td>压测基座</td><td><code>3fs-bench:v0.9</code></td><td>openEuler 24.03 + <strong>USRBIO 运行库</strong>（glibc≥2.38）</td></tr><tr><td>压测 T2</td><td><code>3fs-bench-t2:v0.9</code></td><td>基座 + torch 2.15.0+cpu + 编译链</td></tr></tbody></table>
+<p>压测镜像关键点：基座 openEuler 24.03（glibc≥2.38）；容器内<strong>自挂载</strong> fuse 客户端；</p>
+<p>RDMA provider（<code>/usr/lib64/libibverbs</code>、<code>/etc/libibverbs.d</code>、<code>liberdma.so.1.0.56.2</code>）从宿主挂入；</p>
+<p><strong><code>max_sge=1</code></strong>（eRDMA <code>attr.max_sge=1</code>，默认 16 会 <code>InvalidConfig</code>）；<code>/dev/shm</code> 必须放大（§3.2 公式）。</p>
+<hr>
+<h2 id="5-部署">5. 部署</h2>
+<h3 id="5-1-生产集群-既有的-3fs-本体">5.1 生产集群（既有的 3FS 本体）</h3>
+<pre><code class="lang-bash"># 本文不重复部署手册；要点见 docs/opic-k8s/3fs-deployment-guide.md
+# 集群形态：3 storage + 3 meta + 3 mgmtd + FDB + 3 fuse DS
+kubectl -n 3fs get tfsc          # 期望 Ready / 96 targets / 48 chains（RF=2 热层）
+kubectl -n 3fs get tfsc -n 3fs -o jsonpath=&#x27;{.items[0].status.version}&#x27;
+# 期望 250228-dev-1-999999-487d710d</code></pre>
+<p><strong>关键部署参数</strong>：</p>
+<table><thead><tr><th>参数</th><th>值</th><th>说明</th></tr></thead><tbody><tr><td>storage requests</td><td>1 CPU / 4 GiB（limit 2 CPU / 8 GiB）</td><td>曾 OOMKilled（137 退出码）→ 需按峰值核算</td></tr><tr><td>fuse DS</td><td>每节点 1 个，<code>hostIPC</code> <strong>不开</strong></td><td>安全 + /dev/shm 隔离</td></tr><tr><td>mgmtd 地址</td><td><code>RDMA://mgmtd-3fs:8000</code>（headless Service）</td><td>容器化 fork 的 DNS 补丁支持</td></tr><tr><td>eRDMA</td><td><code>active_mtu 1024</code></td><td><code>ibv_devinfo</code> 实测</td></tr></tbody></table>
+<h3 id="5-2-冷热分层-本白皮书二开新增-已执行">5.2 冷热分层（本白皮书二开新增，已执行）</h3>
+<p>执行顺序（严格按序，见 <code>deploy/opic-k8s/scripts/tiering/plan/</code>）：</p>
+<pre><code class="lang-">00-preflight.md  →  03 upload-chains  →  01 create-targets
+→  05 upload-chain-table  →  06 set-layout  →  07 verify</code></pre>
+<blockquote><strong>为什么 03 必须在 01 前</strong>：<code>create-target</code> 要求 chain 已存在并 <code>insertNewTarget</code><br>到该链；先建 target 再建链会产生 orphan。</blockquote>
+<p><strong>注意 <code>admin_cli</code> 的子命令 flag 必须放在 <code>--</code> 之后</strong>（否则被 gflags 消费报错），</p>
+<p>且 <code>create-target --add-chunk-size</code> 只能用于<strong>已存在</strong> target 补 chunk 尺寸，新建时不能带。</p>
+<p>当前分层状态（2026-11-24 实测）：</p>
+<table><thead><tr><th>层</th><th>chainTable</th><th>版本</th><th>副本</th><th>链</th><th>targets</th><th>目录 layout</th></tr></thead><tbody><tr><td>热层</td><td>1</td><td>1</td><td>2</td><td>48</td><td>96</td><td><code>/kvhot</code> → table 1, stripe 1</td></tr><tr><td>冷层</td><td>3</td><td>2</td><td>1</td><td>24</td><td>24</td><td><code>/kvcold</code> → table 3 v2, stripe 24</td></tr><tr><td><strong>合计</strong></td><td>—</td><td>—</td><td>—</td><td><strong>72</strong></td><td><strong>120</strong></td><td>—</td></tr></tbody></table>
+<p>冷层 target 分布：每节点每盘 4 个（3 节点 × 2 盘 × 4 = 24），跨节点均匀（8/8/8），</p>
+<p>单节点故障影响冷数据约 <strong>33%</strong>（8/24 链）。</p>
+<p><strong>验收</strong>：写入 64 MiB 后存储侧 <code>UsedSize</code> 实测分层——冷层 target 各 <strong>32 MiB</strong>（仅 HEAD），</p>
+<p>热层链 900100017 各 <strong>67 MiB</strong>（HEAD+TAIL）。</p>
+<h3 id="5-3-推理-pod-d4-形态-镜像自带-fuse-客户端">5.3 推理 Pod（D4 形态：镜像自带 fuse 客户端）</h3>
+<pre><code class="lang-yaml">spec:
+  containers:
+    - name: engine
+      securityContext: { privileged: true }
+      volumeMounts:
+        - { name: dshm, mountPath: /dev/shm }        # 容量按 §3.2 公式
+        - { name: token, mountPath: /etc/token }
+        - { name: ibverbs-providers, mountPath: /usr/lib64/libibverbs, readOnly: true }
+        - { name: rdma-devices, mountPath: /dev/infiniband }
+        - { name: fuse-device, mountPath: /dev/fuse }
+  volumes:
+    - name: dshm
+      emptyDir: { medium: Memory, sizeLimit: 1Gi }   # 按真实模型重算！</code></pre>
+<blockquote><strong>不要</strong>给 <code>fuse-3fs</code> DS 开 <code>hostIPC</code>（安全 + 容量隔离）；<strong>不要</strong>把镜像 WORKDIR<br>设为 <code>/mnt/3fs</code>（挂载一坏连 exec 都进不去）。</blockquote>
+<hr>
+<h2 id="6-测试验证-完整过程">6. 测试验证（完整过程）</h2>
+<h3 id="6-1-软件硬件环境">6.1 软件硬件环境</h3>
+<table><thead><tr><th>维度</th><th>详情</th></tr></thead><tbody><tr><td>节点</td><td>3 × master（4 vCPU / 15 GiB），alinux3 5.10.134</td></tr><tr><td>GPU</td><td><strong>无</strong>（T4 端到端 blocked）</td></tr><tr><td>eRDMA</td><td><code>erdma_0</code> fw 0.2.0，<code>PORT_ACTIVE</code>，<code>active_mtu 1024</code></td></tr><tr><td>磁盘</td><td><code>nvme2n1→data0</code>、<code>nvme3n1→data1</code>（生产 3FS）；<code>nvme1n1→/data</code></td></tr><tr><td>软件</td><td>3FS <code>oe-487d710</code>、SGLang 源码树、torch 2.15.0+cpu、压测镜像 <code>3fs-bench-t2:v0.9</code></td></tr><tr><td>部署入口</td><td>157（10.26.8.157）</td></tr></tbody></table>
+<blockquote><strong>磁盘归因红线</strong>：所有压测与生产共享 NVMe，任何吞吐数字只能表述为<br>「本集群此负载下」而非「3FS 峰值」。</blockquote>
+<h3 id="6-2-方案要点与测试案例设计">6.2 方案要点与测试案例设计</h3>
+<p><strong>分层矩阵</strong>：T0 环境工具链 / T1 存储层 / T2 KV-Cache 数据通路 / T3 跨节点 / T4 端到端(blocked)。</p>
+<p><strong>24 个案例</strong>（均可追溯到脚本，见附录 A）：</p>
+<table><thead><tr><th>ID</th><th>案例</th><th>目的</th><th>脚本</th><th>结果</th></tr></thead><tbody><tr><td>T1.1</td><td>4K 随机读 USRBIO vs FUSE</td><td>USRBIO 必要性</td><td><code>3fs-bench-t1.sh</code></td><td>10.0×@qd32</td></tr><tr><td>T1.2</td><td>写放大 / RF=2 验证</td><td>容量前提</td><td>同 T1</td><td>2.026</td></tr><tr><td>T1.4c</td><td>GC 宽限期定量</td><td>容量公式</td><td><code>3fs-bench-gc-reclaim.sh</code></td><td>固定 5 min</td></tr><tr><td>T2a/b</td><td>协议级/引擎级</td><td>数据通路</td><td><code>-t2b.py</code></td><td>64/64</td></tr><tr><td>T2-m</td><td>页×entries×复用矩阵</td><td>参数选型</td><td><code>-t2-matrix.py</code></td><td>18/18</td></tr><tr><td>T2-l</td><td>延迟分位</td><td>尾延迟</td><td><code>-t2-latency.py</code></td><td>9/9</td></tr><tr><td>T2-wp/-rc</td><td>写/读按生产并发</td><td>修正单 client 口径</td><td><code>-write-concurrency.py</code> / <code>-read-concurrency.py</code></td><td>✅</td></tr><tr><td>T2-mp</td><td>多进程并发</td><td>真实 TP 形态</td><td><code>-multiprocess.py</code></td><td>8×16=128 ioring 零错误</td></tr><tr><td>T2-cache</td><td>读防缓存虚高</td><td>排除 page cache</td><td><code>-read-cache-check.py</code></td><td>无加速</td></tr><tr><td>T2-shm</td><td>shm 容量契约</td><td>投产配置</td><td><code>-shm-capacity.py</code></td><td>74/75 边界</td></tr><tr><td>T2-md/-bug/-fix</td><td>元数据语义/缺陷/补丁</td><td>正确性</td><td><code>-metadata*.py</code></td><td>29/29</td></tr><tr><td>T2-pi</td><td>page_index 连续段</td><td>合并路线可行性</td><td><code>-pageindex-runs.py</code></td><td>段长 1.00</td></tr><tr><td>T2-G2</td><td>USRBIO/FUSE 读门</td><td>验收</td><td>同 T2b</td><td>14.81×</td></tr><tr><td>T3</td><td>跨节点读</td><td>排除本地虚高</td><td><code>-t3-crossnode.py</code></td><td>无差异</td></tr><tr><td><strong>T2-tier</strong></td><td><strong>冷热层读写对比</strong></td><td><strong>分层收益</strong></td><td><code>-tier-compare.py</code></td><td><strong>见 §7</strong></td></tr></tbody></table>
+<h3 id="6-3-配置脚本与案例步骤">6.3 配置脚本与案例步骤</h3>
+<p><strong>每个案例的标准五步法</strong>：</p>
+<pre><code class="lang-bash"># ① 健康探测（stat 而非 /proc/mounts）
+kubectl -n 3fs-bench exec 3fs-bench-t2 -- bash -lc \
+  &quot;grep -c hf3fs /proc/mounts &amp;&amp; ls -d /mnt/3fs/3fs-virt/iovs&quot;
+# ② 拷脚本 + 源码树
+kubectl -n 3fs-bench cp scripts/&lt;x&gt;.py 3fs-bench-t2:/tmp/
+kubectl -n 3fs-bench cp /opt/sglang-src/python 3fs-bench-t2:/src-tmp ; mv → /src/python
+# ③ 执行（脚本自带上限断言/健康拒跑）
+kubectl -n 3fs-bench exec 3fs-bench-t2 -- python3 /tmp/&lt;x&gt;.py
+# ④ 采集 /dev/shm 与挂载状态
+kubectl -n 3fs-bench exec 3fs-bench-t2 -- bash -lc &quot;df -h /dev/shm; ls /mnt/3fs/bench&quot;
+# ⑤ 清理（数据删后由 GC 5min 宽限期回收）
+kubectl -n 3fs-bench exec 3fs-bench-t2 -- rm -rf /mnt/3fs/bench/*</code></pre>
+<p><strong>分层 offload 对比测试的配置脚本</strong>（<code>3fs-bench-tier-compare.py</code> 核心参数）：</p>
+<pre><code class="lang-python">PAGE = 896 * KIB        # Qwen2.5-7B TP=1 page=16
+ENTRIES = 8             # 生产默认批深度
+JOB_SWEEP = (1, 2, 4, 8, 16, 32)   # 必须扫并发，链数不同→单点不可比
+PAGES = 256             # 每 client 256 页
+COLD = &quot;/mnt/3fs/kvcold&quot;   # chainTable 3（RF=1，24 链）
+HOT  = &quot;/mnt/3fs/kvhot&quot;    # chainTable 1（RF=2，48 链）</code></pre>
+<h3 id="6-4-测试执行脚本与截图">6.4 测试执行脚本与截图</h3>
+<p>全部脚本仓库内可复现（<code>deploy/opic-k8s/scripts/</code>）；本白皮书的全部图表即「截图」</p>
+<p>级证据，由 <code>gen-kvcache-charts.py</code> 从 <code>measurements.json</code> 生成：</p>
+<figure><img src="../deliverable/figs/fig02-write-concurrency.svg" alt="分层写带宽对比"><figcaption>分层写带宽对比</figcaption></figure>
+<figure><img src="../deliverable/figs/fig04-read-concurrency.svg" alt="分层读并发"><figcaption>分层读并发</figcaption></figure>
+<figure><img src="../deliverable/figs/fig05-read-latency.svg" alt="分层读延迟"><figcaption>分层读延迟</figcaption></figure>
+<figure><img src="../deliverable/figs/fig08-multiprocess.svg" alt="分层多进程"><figcaption>分层多进程</figcaption></figure>
+<blockquote>输出物 <code>deliverable/</code> 内含 <code>measurements.json</code>（单一事实源）、8 张 SVG、<br>13 表 XLSX（<code>kvcache-3fs-measurements.xlsx</code>）。</blockquote>
+<h3 id="6-5-分析结论-测试层面的-6-条硬结论">6.5 分析结论（测试层面的 6 条硬结论）</h3>
+<ol><li>USRBIO 收益在<strong>并发</strong>（qd32 10.0×），不在单次延迟。</li><li>写不阻塞推理（后台线程 + 无上限队列）；读进请求判决 → 读延迟是重点。</li><li>读尾延迟由 <code>entries</code> 主导（896 KiB 页 e32→e8 使 p99 37.6→8.75ms）。</li><li>读带宽与页大小无关（1.42–1.47 GiB/s），且有缓存虚高防护证据。</li><li><code>/dev/shm</code> 公式必须乘 <code>numjobs</code>（74/75 实测边界）。</li><li>多进程并发（128 ioring）无 EIO；历史 EIO 是异种客户端争抢。</li></ol>
+<hr>
+<h2 id="7-性能压测与结果分析">7. 性能压测与结果分析</h2>
+<h3 id="7-1-全链路性能总览-分层前的关键基准-全部实测">7.1 全链路性能总览（分层前的关键基准，全部实测）</h3>
+<table><thead><tr><th>层面</th><th>指标</th><th>实测值</th><th>条件</th></tr></thead><tbody><tr><td>存储层</td><td>4 KiB 随机读</td><td><strong>49 200 IOPS</strong>，p99 1.47 ms</td><td>USRBIO，qd=32</td></tr><tr><td>存储层</td><td>4 KiB 随机读（FUSE 对照）</td><td>4 938 IOPS，p99 11.1 ms</td><td>libaio，qd=32</td></tr><tr><td>存储层</td><td>USRBIO/FUSE 比值</td><td><strong>10.0×</strong>（IOPS）、<strong>7.5×</strong>（p99）</td><td>qd=32</td></tr><tr><td>写放大</td><td>客户端 8 GiB → 磁盘</td><td><strong>2.026</strong></td><td>RF=2，三段 diskstats 差分</td></tr><tr><td>引擎层</td><td>G2 有效读门</td><td><strong>14.81×</strong>（1 778 vs 120 MiB/s）</td><td>同口径 <code>O_DIRECT</code> 同会话 A/B</td></tr><tr><td>引擎层</td><td>单 client 写（56 KiB 压力点）</td><td>16.9–21.1 MiB/s</td><td>单 client，entries 8/32/64</td></tr><tr><td>引擎层</td><td><strong>生产并发写 TP=1 page=16</strong></td><td><strong>398.8 MiB/s</strong></td><td>16 client，896 KiB 页</td></tr><tr><td>引擎层</td><td><strong>生产并发写 TP=1 page=64</strong></td><td><strong>779.3 MiB/s</strong></td><td>16 client，3.5 MiB 页</td></tr><tr><td>引擎层</td><td>写天花板（对齐 4 MiB）</td><td><strong>809.3 MiB/s</strong></td><td>16 client</td></tr><tr><td>引擎层</td><td><strong>生产并发读</strong></td><td><strong>1.42–1.47 GiB/s</strong></td><td>16 client，与页大小无关</td></tr><tr><td>引擎层</td><td>读 p99（生产并发）</td><td><strong>1.15 ms</strong>（56 KiB/e8）；8.75 ms（896 KiB/e8）</td><td>150 次采样</td></tr><tr><td>引擎层</td><td>多进程写</td><td><strong>575 MiB/s</strong></td><td>8 proc × 16 client = 128 ioring，56 GiB 零错误</td></tr><tr><td>容量</td><td>GC 宽限期</td><td><strong>固定 319 s（≈5 min）</strong></td><td>256 MiB~4 GiB、256~4096 文件全同</td></tr><tr><td>容量</td><td>稳态 churn 平台</td><td>38.1–40.0 GiB（预测 38.2，误差 4.7%）</td><td>3.82 GiB/min 写删</td></tr></tbody></table>
+<blockquote>数字与 <code>deliverable/measurements.json</code> 与 <code>kvcache-3fs-measurements.xlsx</code> 的<br><code>02 / 03 / 07 / 08 / 10</code> 各表一一对应，可复查。</blockquote>
+<h3 id="7-2-分层-offload-读写对比-本白皮书核心增量">7.2 分层 offload 读写对比（本白皮书核心增量）</h3>
+<p><strong>验收证据</strong>：写 64 MiB 到两目录后，存储侧 <code>UsedSize</code> 直接分层：</p>
+<table><thead><tr><th>层</th><th>target</th><th>每 target UsedSize</th><th>说明</th></tr></thead><tbody><tr><td>冷层</td><td>900300001/2</td><td>各 32 MiB</td><td><strong>仅 HEAD，单副本</strong></td></tr><tr><td>热层</td><td>900100017</td><td>各 67 MiB（HEAD+TAIL）</td><td><strong>双副本</strong></td></tr></tbody></table>
+<p><strong>写带宽（冷层 24 链 vs 热层 48 链，同 Pod 同页）</strong>：</p>
+<table><thead><tr><th>jobs</th><th>冷层 RF=1</th><th>热层 RF=2</th><th>比值</th></tr></thead><tbody><tr><td>1</td><td><strong>338.4</strong></td><td>154.7</td><td><strong>2.19×</strong></td></tr><tr><td>2</td><td><strong>594.4</strong></td><td>237.2</td><td><strong>2.51×</strong></td></tr><tr><td>4</td><td><strong>774.8</strong></td><td>408.2</td><td><strong>1.90×</strong></td></tr><tr><td>8</td><td><strong>780.3</strong></td><td>572.2</td><td>1.36×</td></tr><tr><td>16</td><td><strong>709.2</strong></td><td>563.6</td><td>1.26×</td></tr><tr><td>32</td><td><strong>602.2</strong></td><td>534.1</td><td>1.13×</td></tr></tbody></table>
+<p><strong>读带宽</strong>：0.96–1.04×（基本持平，读只访问一副本）。</p>
+<h3 id="7-3-结果分析-为什么冷层写更快">7.3 结果分析（为什么冷层写更快）</h3>
+<p>RF=1 少一次 <code>HEAD→TAIL</code> 的 forward 与 checksum 校验（<code>StorageOperator.cc:449-485</code>）。</p>
+<p>峰值 <strong>780.3 vs 572.2 MiB/s（+36%）</strong>，且每个并发点都更快。</p>
+<h3 id="7-4-关键陷阱-冷层链数必须匹配并发-结论反转过">7.4 ⚠️ 关键陷阱：冷层链数必须匹配并发（结论反转过）</h3>
+<p><strong>首次只测 jobs=16 得出「冷层反而慢 18%」——错误。</strong> 真实原因是冷层当时只有 <strong>2 条链</strong></p>
+<p>而热层 48 条，2 个 HEAD target 成热点。铺开到 24 链后：</p>
+<table><thead><tr><th>冷层链数</th><th>冷层写峰值</th></tr></thead><tbody><tr><td>2 链</td><td>517 MiB/s（高并发被反超）</td></tr><tr><td><strong>24 链</strong></td><td><strong>780 MiB/s（+48%）</strong></td></tr></tbody></table>
+<blockquote><strong>结论</strong>：冷层链数应 ≥ 预期并发 client 数，建议 ≥24（每节点 8）。</blockquote>
+<h3 id="7-5-与单副本故障代价的权衡">7.5 与单副本故障代价的权衡</h3>
+<table><thead><tr><th>维度</th><th>冷层 RF=1</th><th>热层 RF=2</th></tr></thead><tbody><tr><td>写带宽</td><td><strong>780 MiB/s</strong></td><td>572 MiB/s</td></tr><tr><td>读带宽</td><td>~1450 MiB/s</td><td>~1470 MiB/s</td></tr><tr><td>容量占用</td><td><strong>1 份</strong></td><td>2 份</td></tr><tr><td>SSD 磨损</td><td><strong>1 份</strong></td><td>2 份</td></tr><tr><td>单节点故障</td><td>该链<strong>不可读</strong>（kNotAvailable）</td><td>仍可读</td></tr></tbody></table>
+<hr>
+<h2 id="8-技术准入总结-风险分析与措施">8. 技术准入总结、风险分析与措施</h2>
+<h3 id="8-1-技术准入总结">8.1 技术准入总结</h3>
+<table><thead><tr><th>门</th><th>判据</th><th>实测</th><th>结论</th></tr></thead><tbody><tr><td>G0</td><td>工具链可用</td><td>USRBIO 冒烟通过</td><td>✅</td></tr><tr><td>G1-a</td><td>4K 随机读 ≥3× @qd≥16</td><td><strong>10.0×</strong></td><td>✅</td></tr><tr><td>G1-b</td><td>写放大 ≈2.0±0.2</td><td><strong>2.026</strong></td><td>✅</td></tr><tr><td>G2</td><td>数据正确 + 有效读 ≥1.5×</td><td><strong>64/64 + 14.81×</strong></td><td>✅</td></tr><tr><td>G3</td><td>元数据无泄漏/命中误差 ≤1 页</td><td>9/9 + 29/29</td><td>✅</td></tr><tr><td>G4</td><td>端到端 TTFT/TPOT/goodput</td><td><strong>无 GPU 未做</strong></td><td>⛔ 待补</td></tr></tbody></table>
+<p>**准入判定：存储侧充分性达标；端到端收益未验证，不得声称「省 TTFT」，只可声称</p>
+<p>「卸载通路正确、容量与成本结构成立」。**</p>
+<h3 id="8-2-风险分析与措施">8.2 风险分析与措施</h3>
+<table><thead><tr><th>#</th><th>风险</th><th>等级</th><th>措施</th></tr></thead><tbody><tr><td>R1</td><td><strong>冷层单节点故障 → 1/3 冷链硬不可读</strong>，且无自愈</td><td>高</td><td>只放可重建 KV；写 SLA「命中失败→回退重算」；热层保持 RF=2</td></tr><tr><td>R2</td><td>冷热<strong>同盘共享容量</strong>，冷数据失控挤压热层</td><td>中高</td><td>分层告警 + 磁盘水位 80% 告警（已实现）+ 冷层配额</td></tr><tr><td>R3</td><td>无 <code>remove-chain</code>，冷层链不可删（不可逆）</td><td>中</td><td>变更前确认；回滚 = 目录切回 table1 收新数据</td></tr><tr><td>R4</td><td>元数据补丁未合入上游（自维护分支风险）</td><td>中</td><td>上生产前二选一：合 PR / 自维护</td></tr><tr><td>R5</td><td><code>/dev/shm</code> 变小 → 构造期异常/SIGSEGV/挂载损坏</td><td>中</td><td>公式核对 + Pod 重建 SOP</td></tr><tr><td>R6</td><td>读尾延迟抖动（896KiB/e32 曾抖到 68.8ms）</td><td>中</td><td><code>entries=8</code>；监控读 p99</td></tr><tr><td>R7</td><td><code>admin_cli</code> flag 用错（gflags 消费）</td><td>低</td><td>全部命令统一加 <code>--</code>；入库 checklist</td></tr><tr><td>R8</td><td>GPU 未验证（T4 blocked）</td><td>高（对结论完整性）</td><td>上 GPU 后补测，不提前承诺收益</td></tr></tbody></table>
+<h3 id="8-3-分层告警-已实现">8.3 分层告警（已实现）</h3>
+<p><code>3fs-exporter</code> 新增 per-replica 链指标：</p>
+<p><code>opic_3fs_chains_total{replicas}</code> / <code>_serving_full</code> / <code>_degraded</code>；</p>
+<p>PrometheusRule 新增 4 条：冷层降级(critical) / 热层降级(warning) / 冷层链数漂移 /</p>
+<p>分层磁盘水位。编译验证通过（<code>CGO_ENABLED=0 go build</code> rc=0，YAML 解析 8 条规则）。</p>
+<hr>
+<h2 id="9-二次定开-二开-工作计划">9. 二次定开（二开）工作计划</h2>
+<h3 id="9-1-已完成-2026-11-21-11-24">9.1 已完成（2026-11-21 ~ 11-24）</h3>
+<ul><li class="chk">☑ 存储侧充分性验证（T0–T3，23 案例）</li><li class="chk">☑ <code>/dev/shm</code> 公式修正、读写生产口径重测、方法学复盘</li><li class="chk">☑ 上游元数据补丁（29/29）+ PR 草案</li><li class="chk">☑ 冷热分层落地（table 3 / 24 链）+ 分层 offload 对比</li><li class="chk">☑ 分层告警与层别指标</li></ul>
+<h3 id="9-2-近期-上-gpu-后-第一批">9.2 近期（上 GPU 后，第一批）</h3>
+<table><thead><tr><th>项</th><th>说明</th><th>依赖</th></tr></thead><tbody><tr><td>T4 端到端</td><td>TTFT / TPOT / goodput 实测</td><td>GPU 节点 + HiCache 全链路 import</td></tr><tr><td>多 Pod 跨节点写</td><td>128 ioring 同 Pod 已验证，跨 Pod 未测</td><td>GPU 多卡</td></tr><tr><td>冷层容量配额</td><td>target 级 used_size 告警（现为 80% 磁盘水位）</td><td>exporter 补 target 维度</td></tr></tbody></table>
+<h3 id="9-3-中期-稳定性与运维闭环">9.3 中期（稳定性与运维闭环）</h3>
+<ol><li>元数据服务归属定案：合入上游 or 自维护分支（唯一技术债）。</li><li>冷层数据生命周期：淘汰策略（过期 → 删除 → 5min 宽限期 → 容量回落）调参。</li><li>冷层写放大/磨损监控上 Grafana 大盘。</li><li>故障演练：拔一个冷层 target，验证告警 + 回退重算路径。</li></ol>
+<h3 id="9-4-远期-能力扩展">9.4 远期（能力扩展）</h3>
+<ul><li>冷热<strong>分层调度</strong>：按 token 热度自动迁移（meta 侧加热度标签）。</li><li>多副本冷层可选：对「重算极贵」模型开放冷层 RF=2 子集。</li><li>KV 分片/前缀共享落盘（HiCache 前缀命中率优化）与 3FS 多文件布局适配。</li></ul>
+<h3 id="9-5-里程碑">9.5 里程碑</h3>
+<table><thead><tr><th>里程碑</th><th>内容</th><th>验收</th></tr></thead><tbody><tr><td>M1</td><td>分层落地 + 告警</td><td>24 冷链、8 条规则、UsedSize 分层可见</td></tr><tr><td>M2</td><td>GPU 端到端</td><td>TTFT 改善曲线、goodput 上量</td></tr><tr><td>M3</td><td>运维闭环</td><td>容量配额、演练 SOP、值班手册</td></tr><tr><td>M4</td><td>规模化</td><td>≥1 台 GPU 训练/推理负载长期稳定运行 ≥7d</td></tr></tbody></table>
+<hr>
+<h2 id="10-附录">10. 附录</h2>
+<h3 id="附录-a-可复现脚本清单">附录 A：可复现脚本清单</h3>
+<pre><code class="lang-">deploy/opic-k8s/scripts/
+  3fs-bench-t1.sh                    T1 存储层（含独占守卫）
+  3fs-bench-gc-write.py / -gc-reclaim.sh / -gc-churn.sh   GC 三件套
+  3fs-bench-t2b.py                   引擎级真实客户端
+  3fs-bench-t2-matrix.py             页×entries×复用 18 用例
+  3fs-bench-t2-latency.py            延迟分位 9 用例
+  3fs-bench-t2-write-concurrency.py  写/生产并发
+  3fs-bench-t2-write-coalesce.py     写机制归因
+  3fs-bench-t2-pageindex-runs.py     合并路线可行性
+  3fs-bench-t2-multiprocess.py       多进程（128 ioring）
+  3fs-bench-t2-read-concurrency.py   读/生产并发 + 延迟
+  3fs-bench-t2-read-cache-check.py   读防缓存虚高
+  3fs-bench-t2-shm-capacity.py / -shm-failure-mode.py
+  3fs-bench-t2-metadata*.py          元数据三件套
+  3fs-bench-tier-compare.py          分层 offload 对比
+  gen-kvcache-charts.py / -workbook.py   JSON→SVG/XLSX
+deploy/opic-k8s/scripts/tiering/      分层变更计划（10 个文件）
+deploy/opic-k8s/manifests/kvcache-bench-pod.yaml   D4 Pod 参考实现</code></pre>
+<h3 id="附录-b-数字产出核对">附录 B：数字产出核对</h3>
+<p>白皮书正文数字与 <code>deliverable/measurements.json</code> 的关系：已做 40/40 抽样核对，</p>
+<p>图表从同一 JSON 生成；改动流程为「只改 JSON → 重跑生成器 → 图表自动更新」。</p>
+<h3 id="附录-c-术语表">附录 C：术语表</h3>
+<table><thead><tr><th>术语</th><th>含义</th></tr></thead><tbody><tr><td>USRBIO</td><td>3FS 用户态 RDMA I/O（user-space RDMA via /dev/shm + iov/ioring）</td></tr><tr><td>iov/ioring</td><td>共享内存缓冲/提交环，挂载点级资源，每个 client 独立</td></tr><tr><td>page_size</td><td>SGLang 的每页 token 数（非字节）</td></tr><tr><td>bytes_per_page</td><td>页字节 = bytes_per_token × page_size（TP 后按 rank 除）</td></tr><tr><td>numjobs</td><td>并发 client 数（默认 16）</td></tr><tr><td>entries</td><td>单次 batch 的最大页数</td></tr><tr><td>RF/ReplicaCount</td><td>副本数 = 链内 target 数</td></tr><tr><td>GC 宽限期</td><td>删除后固定 5 分钟才回收</td></tr><tr><td>HiCache</td><td>SGLang 的 host 侧大容量缓存层（存储后端可插拔）</td></tr></tbody></table>
+</main>
+<script>
+var bar=document.getElementById('bar');
+addEventListener('scroll',function(){
+  var h=document.documentElement;
+  var p=h.scrollTop/(h.scrollHeight-h.clientHeight)*100;
+  bar.style.width=p+'%';
+});
+var links=[].slice.call(document.querySelectorAll('nav.toc a'));
+var secs=links.map(function(a){return document.getElementById(a.getAttribute('href').slice(1));});
+addEventListener('scroll',function(){
+  var cur=-1;
+  for(var i=0;i<secs.length;i++){
+    if(secs[i]&&secs[i].getBoundingClientRect().top<=100) cur=i;
+  }
+  links.forEach(function(a,i){a.classList.toggle('active',i===cur);});
+});
+</script>
+</body>
+</html>
