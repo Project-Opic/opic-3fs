@@ -1,0 +1,6 @@
+NAME        	NAMESPACE	REVISION	UPDATED                               	STATUS  	CHART                        	APP VERSION
+llm-d-router	llm-d    	3       	2026-11-29 22:36:37.29783713 +0800 CST	deployed	llm-d-router-standalone-0.0.0	0.0.0      
+
+NAME                                READY   STATUS    RESTARTS   AGE     IP            NODE        NOMINATED NODE   READINESS GATES
+llm-d-router-epp-796f8658d8-hbjbm   2/2     Running   0          19m     10.68.1.208   master-01   <none>           <none>
+vllm-backend-6d75d4cf67-jbgxf       1/1     Running   0          7m35s   10.0.0.61     master-03   <none>           <none>

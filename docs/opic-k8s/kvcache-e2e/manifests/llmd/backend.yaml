@@ -1,0 +1,48 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-backend
+  namespace: llm-d
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vllm-backend
+  template:
+    metadata:
+      labels:
+        app: vllm-backend
+    spec:
+      nodeName: master-03
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: vllm
+          image: registry.opic-dev.ccoe.vip:18700/opic/kvcache-e2e:v0.7
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash","-lc"]
+          args:
+            - |
+              export LD_PRELOAD=/usr/local/lib/libiomp5.so
+              exec vllm serve /models-small \
+                --dtype bfloat16 --max-model-len 1024 \
+                --enforce-eager \
+                --host 0.0.0.0 --port 8000
+          env:
+            - {name: VLLM_CPU_OMP_THREADS_BIND, value: "0-3"}
+            - {name: VLLM_CPU_KVCACHE_SPACE, value: "1"}
+            - {name: VLLM_TARGET_DEVICE, value: "cpu"}
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: TRANSFORMERS_OFFLINE, value: "1"}
+          resources:
+            requests: {cpu: "100m", memory: "1500Mi"}
+            limits:   {cpu: "4",    memory: "6Gi"}
+          ports:
+            - {containerPort: 8000, name: http}
+          volumeMounts:
+            - {name: models, mountPath: /models-small, readOnly: true}
+            - {name: dshm, mountPath: /dev/shm}
+      volumes:
+        - {name: dshm, emptyDir: {medium: Memory, sizeLimit: 2Gi}}
+        - {name: models, hostPath: {path: /mnt/data0/models-small, type: Directory}}

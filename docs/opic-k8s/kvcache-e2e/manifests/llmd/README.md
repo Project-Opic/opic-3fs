@@ -1,69 +1,78 @@
-# llm-d 1.0.0 在本环境的验证方案
+# llm-d 1.0.0 部署说明（已在本集群实测通过）
 
-## 关键事实：llm-d 不是一个单体二进制
+## 结论先行
 
-本仓库 `llm-d/llm-d` v1.0.0 是**元仓库**（guides / proposals / docker 构建脚本），
-真正的路由组件在 **`llm-d/llm-d-router` v1.0.0**（2026-10-16 发布）。
-路由本身由两部分构成：
+llm-d v1.0.0 在本集群**已成功部署并完成端到端验证**：
 
-| 组件 | 形态 | 是否需要 GPU |
+- Endpoint Picker + Envoy 双容器 `2/2 Running`
+- 三条 controller（inferencepool / inferenceobjective / pod）全部工作
+- 端点发现成功（`Pod added`）
+- 请求经 `Envoy(:8081) → EPP(:9002) → vLLM(:8000)` 返回 HTTP 200 与真实推理结果
+- 全程纯 CPU，无需 GPU
+
+实测记录：`../../results/TC-F-10-llmd-deployed.txt`
+
+## 关键认知：不需要编译 vLLM
+
+`llm-d/llm-d` 元仓库里的 `docker/Dockerfile.cpu` 会 `git clone` vLLM 并从源码
+`setup.py bdist_wheel`。那是为「自建全栈镜像」准备的路径，**实际部署不需要**。
+
+本环境实际只用了三个现成镜像：
+
+| 组件 | 镜像 | 大小 |
 |---|---|---|
-| **Endpoint Picker (EPP)** | Go 二进制，通过 ext-proc 与代理通信 | **不需要** |
-| **Envoy**（standalone 模式） | 代理，转发请求 | **不需要** |
-| 模型后端（vLLM/SGLang） | 真正的推理 | 需要（本环境用 CPU 后端） |
+| Endpoint Picker | `ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0` | 78.7 MB |
+| Envoy | `docker.io/envoyproxy/envoy:distroless-v1.33.2` | — |
+| 后端 | 自建 `kvcache-e2e:v0.7`（vLLM 0.34.0 CPU） | — |
 
-结论：**llm-d 的路由层可以在纯 CPU 节点上完整运行**，这正是本测试要验证的
-「完整安装 CPU 支持特性」。
+## ghcr.io 的 401 不是「拉不下来」
 
-## 为什么不按 `docker/Dockerfile.cpu` 构建
-
-`llm-d/llm-d` v1.0.0 的 `docker/Dockerfile.cpu` 会：
-
-1. 从源码 `git clone` vLLM（固定 commit `ced6857`，对应 v0.30.0）；
-2. `uv pip install -r requirements/cpu.txt`；
-3. `MAX_JOBS=6 python3 setup.py bdist_wheel` **在本机编译 vLLM**；
-4. 再装 NIXL + UCX。
-
-在 4 vCPU / 15.4 GiB 的节点上编译 vLLM 需要数小时且极易 OOM，
-因此**不采用该路径**。本报告改为：
-
-| 部分 | 获取方式 |
-|---|---|
-| EPP | 官方镜像 `ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0` |
-| Envoy | `docker.io/envoyproxy/envoy:distroless-v1.33.2` |
-| 后端 | 本报告自建的 `kvcache-e2e` 镜像（vLLM 0.34.0 CPU + LMCache） |
-
-这样 llm-d 的**路由逻辑**被真实执行，且后端也用 CPU 引擎，版本满足任务要求。
-
-## 部署方式（standalone，无需 Gateway API）
+早期误判的根源：裸请求 `https://ghcr.io/v2/` 返回 401，就以为网络不通。
+实际 401 是标准认证挑战，正确流程是：
 
 ```bash
-# 1) 取 chart
-git clone --depth 1 --branch v1.0.0 https://github.com/llm-d/llm-d-router.git
-
-# 2) 安装（EPP + Envoy sidecar）
-helm upgrade --install llm-d-router ./llm-d-router/config/charts/llm-d-router-standalone \
-  --namespace llm-d --create-namespace \
-  --set router.epp.image.registry=ghcr.io \
-  --set router.epp.image.tag=v1.0.0
-
-# 3) 确认 EPP 起来了
-kubectl -n llm-d get pods
-kubectl -n llm-d logs deploy/llm-d-router-epp --tail=50
+# 1) 换 token
+TOKEN=$(curl -s "https://ghcr.io/token?scope=repository:llm-d/llm-d-router-endpoint-picker:pull&service=ghcr.io" \
+        | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
+# 2) 带 token 取 manifest / 直接用 docker pull
+docker pull ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0
 ```
 
-## 验收判据
+`docker pull` 会自动走这套流程，无需手工拿 token。
 
-| # | 判据 | 命令 |
+## 五个必须处理的坑
+
+| # | 现象 | 原因与解决 |
 |---|---|---|
-| 1 | EPP Pod Ready | `kubectl -n llm-d get pods` 全 Running |
-| 2 | EPP 能发现后端 | 日志出现 InferencePool 成员发现 |
-| 3 | 请求经 EPP 到达后端 | `curl http://<gateway>/v1/completions` 返回非空 |
-| 4 | 版本可读出 | 日志/镜像 tag 为 v1.0.0 |
+| 1 | `no matches for kind "InferencePool"` | CRD 不在 chart 内。装 GIE **v1.6.2**（版本依据 llm-d-router 的 `go.mod`）的 InferencePool + llm-d 的 InferenceObjective |
+| 2 | `missing in charts/ directory: router` | `helm dependency build`（standalone 依赖本地 routerlib）|
+| 3 | `Insufficient cpu / memory` | chart 默认 EPP 8CPU+8GiB、Envoy 4CPU+8GiB。本节点仅 4 vCPU，下调到 200m/256Mi |
+| 4 | Envoy `InvalidImageName` | standalone 的 envoy 镜像是**完整字符串**，不要用 `image.registry/repository/tag` 三段式去覆盖，否则被渲染成 `map[...]` |
+| 5 | `failed to find endpoint candidates` | **后端必须与 InferencePool 同命名空间**。EPP 的 Pod 监听只覆盖该命名空间，跨命名空间即使 label 匹配也发现不到，且不报原因 |
 
-## 诚实边界
+## 目录内容
 
-EPP 的核心价值是 **KV-cache 感知路由**（按前缀命中分布选择后端）。
-本环境只有**一个**推理后端，因此「路由选择」本身无法体现收益 —— 只能验证
-**链路连通与可观测性**。多后端下的路由收益需要至少 2 个推理实例，
-而本节点内存不足以同时运行两个 8B 引擎（见报告 §1.2②）。
+| 文件 | 用途 |
+|---|---|
+| `values.yaml` | 部署用的 values（含资源下调、EPP 镜像 tag）|
+| `backend.yaml` | vLLM 后端 Deployment（须在 llm-d 命名空间）|
+| `../scripts/40-deploy-llmd.sh` | 一键部署 + 端到端验证 |
+
+## 验证方法
+
+```bash
+kubectl -n llm-d get pod -o wide
+helm list -n llm-d
+
+EPP=$(kubectl -n llm-d get svc llm-d-router-epp -o jsonpath='{.spec.clusterIP}')
+curl -s -X POST "http://$EPP:8081/v1/completions" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"/models-small","prompt":"hi","max_tokens":8}'
+```
+
+## 未验证的部分（真实边界）
+
+**多后端下的负载均衡与 KV-cache 感知路由收益未验证**。
+EPP 的核心价值是按前缀缓存命中择优路由，这需要 ≥2 个推理实例才能体现。
+本节点可用内存不足以同时运行两个 8B 引擎，0.6B 也仅勉强容纳一个。
+要验证需独立推理节点或 GPU。

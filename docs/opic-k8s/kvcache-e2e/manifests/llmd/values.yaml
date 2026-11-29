@@ -1,0 +1,37 @@
+router:
+  modelServers:
+    matchLabels:
+      app: vllm-backend
+    type: vllm
+    protocol: http
+    targetPorts:
+      - number: 8000
+  epp:
+    image:
+      registry: ghcr.io/llm-d
+      repository: llm-d-router-endpoint-picker
+      tag: v1.0.0
+      pullPolicy: IfNotPresent
+    replicas: 1
+    # 本集群节点只有 4 vCPU / 15.4 GiB（且 3FS 常驻 5.3 GiB）。
+    # chart 默认请求 8 CPU + 8 GiB，会因 Insufficient cpu 无法调度。
+    # EPP 是 Go 静态二进制，实测常驻仅几十 MB，这里按节点实际容量下调。
+    resources:
+      requests:
+        cpu: 200m
+        memory: 256Mi
+      limits:
+        cpu: "2"
+        memory: 1Gi
+  proxy:
+    enabled: true
+    proxyType: envoy
+    mode: sidecar
+    # Envoy 同理：默认请求 4 CPU + 8 GiB 也调度不下
+    resources:
+      requests:
+        cpu: 200m
+        memory: 256Mi
+      limits:
+        cpu: "2"
+        memory: 1Gi

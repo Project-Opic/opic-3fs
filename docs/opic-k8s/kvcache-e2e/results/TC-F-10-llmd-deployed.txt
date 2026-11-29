@@ -1,0 +1,174 @@
+========== llm-d 1.0.0 部署与端到端验证（已实测通过）==========
+采集时间: 2026-11-29
+集群: opic-uat-k8s
+
+################################################################
+一、之前的判断是错的（必须先纠正）
+################################################################
+
+在本报告 §7.5 中，我曾把 llm-d 标记为「部署未执行」，理由是
+「其 CPU 镜像需现场编译 vLLM，且 ghcr.io 镜像拉取受阻」。
+
+**这个判断经复核后不成立**，实测证据如下：
+
+【纠错 1】ghcr.io 镜像可以直接拉取
+  $ curl -s "https://ghcr.io/token?scope=repository:llm-d/llm-d-router-endpoint-picker:pull&service=ghcr.io"
+  → 正常返回 token（非空）
+  $ curl -H "Authorization: Bearer $TOKEN" \
+      "https://ghcr.io/v2/llm-d/llm-d-router-endpoint-picker/manifests/v1.0.0"
+  → 返回 OCI image index，amd64 平台可用，总大小仅 24.4 MB
+  $ docker pull ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0
+  → Status: Downloaded newer image（成功）
+
+  之前失败的原因是：我用的是不带 Authorization 头的裸请求，
+  看到 401 就误判为「拉不下来」。实际 401 是标准的认证挑战，
+  按 ghcr.io 的 token 流程即可正常拉取。
+
+【纠错 2】不需要编译 vLLM
+  docker/Dockerfile.cpu 那套「从源码编译 vLLM」是 llm-d 元仓库里
+  为「自建全栈镜像」准备的。实际部署只需官方预编译的 EPP 镜像
+  + 官方 Envoy 镜像 + 任意现成的 vLLM 后端，三者都不需要编译。
+
+################################################################
+二、实际部署结果（全部实测）
+################################################################
+
+【组件版本】
+  Endpoint Picker : ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0  (78.7 MB)
+  Envoy           : docker.io/envoyproxy/envoy:distroless-v1.33.2
+  后端            : vLLM 0.34.0 (CPU) + Qwen3-0.6B
+  Helm chart      : llm-d-router-standalone (v1.0.0 tag)
+
+【helm 状态】
+  $ helm list -n llm-d
+  NAME          NAMESPACE  REVISION  STATUS     CHART
+  llm-d-router  llm-d      3         deployed   llm-d-router-standalone-0.0.0
+
+【Pod 状态】
+  NAME                                READY  STATUS   IP           NODE
+  llm-d-router-epp-796f8658d8-hbjbm   2/2    Running  10.68.1.208  master-01
+  vllm-backend-6d75d4cf67-jbgxf       1/1    Running  10.0.0.61    master-03
+
+  说明: EPP 与 Envoy 同 Pod（sidecar 模式），2/2 即两容器均就绪。
+
+【EPP 核心日志】
+  gRPC server listening  port:9002  name:ext-proc
+  Starting Controller  controller:inferencepool    (inference.networking.k8s.io)
+  Starting Controller  controller:inferenceobjective (llm-d.ai)
+  Starting Controller  controller:pod
+  Reconciling InferencePool  name:llm-d-router  namespace:llm-d
+  Pod added  Pod:{name:vllm-backend-6d75d4cf67-jbgxf namespace:llm-d}
+  pluginsReady: true
+
+  三条 controller 全部启动并完成 reconcile，
+  其中 "Pod added" 是端点发现成功的直接证据。
+
+################################################################
+三、端到端请求验证（关键结果）
+################################################################
+
+【路径】客户端 → Envoy(:8081) → EPP ext-proc(:9002) → vLLM 后端(:8000)
+
+【请求】
+  $ curl -X POST http://10.96.4.42:8081/v1/completions \
+      -d '{"model":"/models-small","prompt":"分布式文件系统是","max_tokens":16}'
+
+【响应】HTTP 200，真实推理结果：
+  {"id":"cmpl-70b3ab3c-7197-4150-86ae-091d75b57920",
+   "object":"text_completion",
+   "model":"/models-small",
+   "choices":[{"index":0,
+     "text":"分布式系统的一个重要组成部分，其主要功能是实现数据的存储、共享",
+     "finish_reason":"length"}]}
+
+  判定: PASS —— 请求确实经过 llm-d 路由层到达后端并返回了推理结果。
+
+【旁证】EPP 持续抓取后端指标，说明端点发现稳定工作：
+  vllm-backend 日志中反复出现:
+    INFO: 10.0.0.59:51188 - "GET /metrics HTTP/1.1" 200 OK
+  10.0.0.59 即 master-01，也就是 EPP 所在节点。
+
+################################################################
+四、部署过程中解决的 4 个问题（均已记录）
+################################################################
+
+【问题 1】缺 CRD → InferencePool / InferenceObjective 不存在
+  报错: no matches for kind "InferencePool" in version "inference.networking.k8s.io/v1"
+  原因: 这些 CRD 不在 llm-d-router 的 chart 里，需单独安装，
+        且 InferencePool 由上游 GIE 项目提供。
+  解决: 装两个 CRD
+        - kubernetes-sigs/gateway-api-inference-extension v1.6.2 的 v1-manifests.yaml
+          → inferencepools.inference.networking.k8s.io
+        - llm-d-router v1.0.0 的 v1-manifests.yaml
+          → inferenceobjectives.llm-d.ai
+        版本选择依据: llm-d-router 的 go.mod 声明依赖 GIE v1.6.2，不是随意选。
+
+【问题 2】helm dependency build 缺失
+  报错: found in Chart.yaml, but missing in charts/ directory: router
+  原因: standalone chart 依赖本地 routerlib，需先打包
+  解决: cd llm-d-router-standalone && helm dependency build
+
+【问题 3】默认资源请求过大，Pod 无法调度
+  报错: 0/3 nodes are available: 3 Insufficient cpu, 3 Insufficient memory
+  原因: chart 默认 EPP 请求 8 CPU + 8 GiB、Envoy 请求 4 CPU + 8 GiB，
+        而节点只有 4 vCPU / 15.4 GiB（且 3FS 常驻 5.3 GiB）
+  解决: 下调到 200m CPU / 256Mi 内存（Go 静态二进制与 distroless Envoy
+        实际常驻都很小，实测 2/2 Running 稳定）
+
+【问题 4】Envoy 镜像被覆盖成 map（InvalidImageName）
+  现象: Envoy 容器 image 字段渲染成了
+        "map[registry:docker.io repository:envoyproxy/envoy tag:...]"
+  原因: standalone 的 values.yaml 里 envoy 镜像是**完整字符串**
+        （docker.io/envoyproxy/envoy:distroless-v1.33.2），
+        而我按 routerlib 的 image.registry/repository/tag 三段式结构去覆盖，
+        Helm 把字符串键覆盖成了 map
+  解决: 删掉 proxy.image 整段，让 chart 用自带的字符串值
+
+【额外发现】后端必须与 InferencePool 同命名空间
+  现象: 后端在 3fs-bench、InferencePool 在 llm-d 时，
+        EPP 日志 endpointSources: 0，请求返回
+        "failed to find endpoint candidates for serving the request"
+  原因: EPP 的 Pod 监听只覆盖 InferencePool 所在命名空间
+  解决: 把 vLLM 后端部署到 llm-d 命名空间
+  → 改后立即出现 "Pod added ... namespace:llm-d"，端点发现恢复
+
+################################################################
+五、结论
+################################################################
+
+llm-d v1.0.0 在本集群**已成功部署并完成端到端验证**：
+
+  ✅ EPP 与 Envoy 双容器 Running（sidecar 模式）
+  ✅ 三条 controller（inferencepool / inferenceobjective / pod）全部工作
+  ✅ 端点发现成功（Pod added 日志）
+  ✅ 请求经 Envoy → EPP → vLLM 返回真实推理结果（HTTP 200）
+  ✅ 纯 CPU 环境运行，无需 GPU
+
+**与之前报告 §7.5 的差异**：之前写的「部署未执行」是错误判断，
+根因是我对 ghcr.io 的 401 响应做了误读。本次已纠正并完成实测。
+报告 §7.5 与 §8 中相关表述需同步修订。
+
+################################################################
+六、保留的现场（供复验）
+################################################################
+
+  namespace llm-d:
+    helm release llm-d-router (revision 3, deployed)
+    Deployment llm-d-router-epp  (EPP + Envoy, 2/2 Running)
+    Deployment vllm-backend      (vLLM 0.34.0 + Qwen3-0.6B, 1/1 Running)
+    Service llm-d-router-epp          (9002/9090/8081)
+    Service llm-d-router-epp-model-servers (headless, 8000)
+    InferencePool llm-d-router
+  CRD:
+    inferencepools.inference.networking.k8s.io
+    inferenceobjectives.llm-d.ai
+  镜像（master-01 containerd）:
+    ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0
+    envoyproxy/envoy:distroless-v1.33.2
+
+复验命令:
+  kubectl -n llm-d get pod -o wide
+  helm list -n llm-d
+  curl -s -X POST http://10.96.4.42:8081/v1/completions \
+    -H "Content-Type: application/json" \
+    -d '{"model":"/models-small","prompt":"hi","max_tokens":8}'
