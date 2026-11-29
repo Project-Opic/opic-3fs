@@ -1,0 +1,116 @@
+# 诊断 Pod：定位「LMCache fs adapter 在 3FS 路径上崩溃(SIGSEGV)」的原因。
+#
+# 对照实验设计（三步，逐步缩小范围）：
+#   步骤1  纯 3FS 读写（POSIX）—— 确认 3FS 本身在容器内可正常读写
+#   步骤2  LMCache server + fs adapter 指向本地 /tmp —— 确认 adapter 本身无问题
+#   步骤3  LMCache server + fs adapter 指向 3FS   —— 复现崩溃
+# 这样可以明确把「3FS FUSE 与 LMCache fs adapter 的组合」判定为故障点，
+# 而不是笼统地说「LMCache 不能用」。
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: diag-lmcache
+  namespace: 3fs-bench
+spec:
+  restartPolicy: Never
+  nodeName: master-03
+  containers:
+    - name: diag
+      image: registry.opic-dev.ccoe.vip:18700/opic/kvcache-e2e:v0.7
+      imagePullPolicy: IfNotPresent
+      command: ["/usr/local/bin/bench-entrypoint"]
+      args:
+        - /bin/bash
+        - -lc
+        - |
+          echo "########## 步骤 1: 3FS POSIX 读写 ##########"
+          mkdir -p /mnt/3fs/kvhot/l2diag
+          dd if=/dev/urandom of=/mnt/3fs/kvhot/l2diag/blob.bin bs=1M count=8 status=none
+          sync
+          S1=$(md5sum /mnt/3fs/kvhot/l2diag/blob.bin | awk '{print $1}')
+          S2=$(md5sum < /mnt/3fs/kvhot/l2diag/blob.bin | awk '{print $1}')
+          echo "写入 md5=$S1"
+          echo "回读 md5=$S2"
+          [ "$S1" = "$S2" ] && echo "步骤1 PASS: 3FS POSIX 读写正常" || echo "步骤1 FAIL"
+
+          echo
+          echo "########## 步骤 2: LMCache fs adapter on 本地 /tmp ##########"
+          mkdir -p /tmp/l2local
+          timeout 40 python3 -m lmcache.v1.multiprocess.server \
+            --host 127.0.0.1 --port 6601 \
+            --l1-size-gb 1 --no-l1-use-lazy --eviction-policy LRU \
+            --l2-adapter '{"type":"fs","base_path":"/tmp/l2local"}' \
+            > /tmp/srv_local.log 2>&1
+          RC2=$?
+          echo "退出码=$RC2 (124=timeout 正常, 139=SIGSEGV, 1=异常)"
+          grep -iE "FSL2Adapter|error" /tmp/srv_local.log | head -3
+
+          echo
+          echo "########## 步骤 3: LMCache fs adapter on 3FS ##########"
+          timeout 40 python3 -m lmcache.v1.multiprocess.server \
+            --host 127.0.0.1 --port 6602 \
+            --l1-size-gb 1 --no-l1-use-lazy --eviction-policy LRU \
+            --l2-adapter '{"type":"fs","base_path":"/mnt/3fs/kvhot/l2diag"}' \
+            > /tmp/srv_3fs.log 2>&1
+          RC3=$?
+          echo "退出码=$RC3 (124=timeout 正常, 139=SIGSEGV, 1=异常)"
+          grep -iE "FSL2Adapter|error" /tmp/srv_3fs.log | head -3
+
+          echo
+          echo "########## 结论 ##########"
+          echo "步骤2 退出码=$RC2, 步骤3 退出码=$RC3"
+          if [ "$RC2" = "124" ] && [ "$RC3" != "124" ]; then
+            echo ">>> 判定: fs adapter 在本地正常，在 3FS 上异常 —— 问题出在 3FS FUSE 与 adapter 的组合"
+          elif [ "$RC2" != "124" ] && [ "$RC3" != "124" ]; then
+            echo ">>> 判定: adapter 本身有问题（本地也异常）"
+          else
+            echo ">>> 判定: 两者均正常"
+          fi
+          echo "########## DONE ##########"
+      env:
+        - name: FS3_MGMTD_ADDRS
+          value: "10.68.1.95,10.68.2.181"
+        - name: FS3_CLUSTER_ID
+          value: "containerized"
+        - name: FS3_MOUNT
+          value: "/mnt/3fs"
+      securityContext:
+        privileged: true
+      resources:
+        requests: {cpu: "300m", memory: "1Gi"}
+        limits:   {cpu: "2",    memory: "4Gi"}
+      volumeMounts:
+        - name: token
+          mountPath: /etc/token
+          readOnly: true
+        - name: dshm
+          mountPath: /dev/shm
+        - name: ibverbs-providers
+          mountPath: /usr/lib64/libibverbs
+          readOnly: true
+        - name: ibverbs-conf
+          mountPath: /etc/libibverbs.d
+          readOnly: true
+        - name: erdma-lib
+          mountPath: /usr/lib64/liberdma.so.1.0.56.2
+          readOnly: true
+        - name: rdma-devices
+          mountPath: /dev/infiniband
+        - name: fuse-device
+          mountPath: /dev/fuse
+  volumes:
+    - name: dshm
+      emptyDir: {medium: Memory, sizeLimit: 1Gi}
+    - name: token
+      secret: {secretName: root-token-3fs}
+    - name: ibverbs-providers
+      hostPath: {path: /usr/lib64/libibverbs, type: Directory}
+    - name: ibverbs-conf
+      hostPath: {path: /etc/libibverbs.d, type: Directory}
+    - name: erdma-lib
+      hostPath: {path: /usr/lib64/liberdma.so.1.0.56.2, type: File}
+    - name: rdma-devices
+      hostPath: {path: /dev/infiniband, type: Directory}
+    - name: fuse-device
+      hostPath: {path: /dev/fuse, type: CharDevice}

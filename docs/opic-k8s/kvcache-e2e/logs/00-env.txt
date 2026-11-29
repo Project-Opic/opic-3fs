@@ -1,0 +1,143 @@
+==================== 10.26.8.159 ====================
+--- hostname / kernel / os ---
+master-01
+Linux 5.10.134-19.202.al8.x86_64 x86_64
+PRETTY_NAME="Alibaba Cloud Linux 3.2104 U12.2 (OpenAnolis Edition)"
+--- cpu ---
+Architecture:        x86_64
+CPU(s):              4
+Thread(s) per core:  2
+Core(s) per socket:  2
+Socket(s):           1
+NUMA node(s):        1
+Model name:          Intel(R) Xeon(R) 6982P-C
+flags(AMX/AVX512): amx_bf16 amx_int8 amx_tile avx512_bf16 avx512_vnni avx512f 
+--- memory ---
+              total        used        free      shared  buff/cache   available
+Mem:          15452       11772        3169          44         866        3680
+Swap:             0           0           0
+--- disk ---
+/dev/nvme0n1p3      ext4         99G   35G   60G  37% /
+/dev/nvme1n1        xfs         500G   13G  488G   3% /data
+/dev/nvme2n1        xfs         500G   18G  483G   4% /mnt/data0
+/dev/nvme3n1        xfs         500G   15G  485G   3% /mnt/data1
+hf3fs.containerized fuse.hf3fs  3.0T   26G  3.0T   1% /mnt/3fs
+--- 3fs mount ---
+hf3fs.containerized on /mnt/3fs type fuse.hf3fs (rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576)
+hf3fs.containerized on /mnt/3fs type fuse.hf3fs (rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576)
+Filesystem          Type        Size  Used Avail Use% Mounted on
+hf3fs.containerized fuse.hf3fs  3.0T   26G  3.0T   1% /mnt/3fs
+3fs-virt
+bench
+kvcold
+kvhot
+--- rdma ---
+hca_id:	erdma_0
+	fw_ver:				0.2.0
+			state:			PORT_ACTIVE (4)
+			active_mtu:		1024 (3)
+--- gpu ---
+no gpu
+--- container runtime ---
+containerd containerd.io 1.6.32 8b3b7ca2e5ce38e8f31a34f35b2b68ceb8470d89
+crictl version v1.36.0
+--- 3fs processes (mem footprint) ---
+4019816 storage_main
+565464 meta_main
+432704 hf3fs_fuse_main
+266636 mgmtd_main
+    0 hf3fs_fuse_main <defunct>
+
+==================== 10.26.8.160 ====================
+--- hostname / kernel / os ---
+master-02
+Linux 5.10.134-19.202.al8.x86_64 x86_64
+PRETTY_NAME="Alibaba Cloud Linux 3.2104 U12.2 (OpenAnolis Edition)"
+--- cpu ---
+Architecture:        x86_64
+CPU(s):              4
+Thread(s) per core:  2
+Core(s) per socket:  2
+Socket(s):           1
+NUMA node(s):        1
+Model name:          Intel(R) Xeon(R) 6982P-C
+flags(AMX/AVX512): amx_bf16 amx_int8 amx_tile avx512_bf16 avx512_vnni avx512f 
+--- memory ---
+              total        used        free      shared  buff/cache   available
+Mem:          15452       12927        2108           6         714        2525
+Swap:             0           0           0
+--- disk ---
+/dev/nvme0n1p3      ext4         99G   27G   68G  28% /
+/dev/nvme2n1        xfs         500G   16G  485G   4% /mnt/data0
+/dev/nvme3n1        xfs         500G   16G  485G   4% /mnt/data1
+hf3fs.containerized fuse.hf3fs  3.0T   26G  3.0T   1% /mnt/3fs
+--- 3fs mount ---
+hf3fs.containerized on /mnt/3fs type fuse.hf3fs (rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576)
+Filesystem          Type        Size  Used Avail Use% Mounted on
+hf3fs.containerized fuse.hf3fs  3.0T   26G  3.0T   1% /mnt/3fs
+3fs-virt
+bench
+kvcold
+kvhot
+--- rdma ---
+hca_id:	erdma_0
+	fw_ver:				0.2.0
+			state:			PORT_ACTIVE (4)
+			active_mtu:		1024 (3)
+--- gpu ---
+no gpu
+--- container runtime ---
+crictl version v1.36.0
+--- 3fs processes (mem footprint) ---
+4270076 storage_main
+683284 meta_main
+425824 hf3fs_fuse_main
+    0 hf3fs_fuse_main <defunct>
+
+==================== 10.26.8.161 ====================
+--- hostname / kernel / os ---
+master-03
+Linux 5.10.134-19.202.al8.x86_64 x86_64
+PRETTY_NAME="Alibaba Cloud Linux 3.2104 U12.2 (OpenAnolis Edition)"
+--- cpu ---
+Architecture:        x86_64
+CPU(s):              4
+Thread(s) per core:  2
+Core(s) per socket:  2
+Socket(s):           1
+NUMA node(s):        1
+Model name:          Intel(R) Xeon(R) 6982P-C
+flags(AMX/AVX512): amx_bf16 amx_int8 amx_tile avx512_bf16 avx512_vnni avx512f 
+--- memory ---
+              total        used        free      shared  buff/cache   available
+Mem:          15452        7136        7206           7        1443        8316
+Swap:             0           0           0
+--- disk ---
+/dev/nvme0n1p3      ext4         99G   18G   76G  20% /
+/dev/nvme2n1        xfs         500G   17G  484G   4% /mnt/data0
+/dev/nvme3n1        xfs         500G   15G  485G   3% /mnt/data1
+hf3fs.containerized fuse.hf3fs  3.0T   26G  3.0T   1% /mnt/3fs
+--- 3fs mount ---
+hf3fs.containerized on /mnt/3fs type fuse.hf3fs (rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576)
+Filesystem          Type        Size  Used Avail Use% Mounted on
+hf3fs.containerized fuse.hf3fs  3.0T   26G  3.0T   1% /mnt/3fs
+3fs-virt
+bench
+kvcold
+kvhot
+--- rdma ---
+hca_id:	erdma_0
+	fw_ver:				0.2.0
+			state:			PORT_ACTIVE (4)
+			active_mtu:		1024 (3)
+--- gpu ---
+no gpu
+--- container runtime ---
+crictl version v1.36.0
+--- 3fs processes (mem footprint) ---
+2532236 storage_main
+595076 meta_main
+434368 hf3fs_fuse_main
+293380 mgmtd_main
+    0 hf3fs_fuse_main <defunct>
+

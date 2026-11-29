@@ -1,0 +1,190 @@
+========== vLLM → LMCache → 3FS 卸载链路验证（降级验证，Qwen3-0.6B）==========
+采集时间: 2026-11-29
+节点: master-03 (10.26.8.161)
+
+################################################################
+一、已验证成立的部分（有日志证据）
+################################################################
+
+【1】LMCache MP server 可在 CPU 上运行，且 fs adapter 成功挂载 3FS
+日志:
+  Initialized FSL2Adapter with base_path=/mnt/3fs/kvhot/lmcache,
+      relative_tmp_dir=None, read_ahead_size=None, use_odirect=False
+  L2 adapter 0 (fs) uses L1 _default
+  LMCache grpc cache server is running on 127.0.0.1:6555
+  LMCache cache server is running...
+判定: PASS —— adapter 初始化成功，落点确实是 3FS。
+
+【2】vLLM 能连上 LMCache server 并完成注册（这是 grpc 修复的直接证据）
+日志（LMCache server 侧）:
+  Registered non-GPU context for instance 3085041731547779617
+      (model=/models-small, world_size=1)
+判定: PASS —— 修复前此步会因 cygrpc 段错误而永远连不上。
+
+【3】vLLM 侧 LMCacheMPConnector 正常加载
+日志:
+  Using external LMCacheMPConnector from lmcache.integration.vllm.lmcache_mp_connector
+  non-default args: {... 'kv_transfer_config': KVTransferConfig(
+      kv_connector='LMCacheMPConnector', kv_buffer_device='cpu', kv_role='kv_both',
+      kv_connector_extra_config={'lmcache.mp.host': 'grpc://127.0.0.1',
+                                 'lmcache.mp.port': 6555,
+                                 'lmcache.mp.use_vmm_api': False})}
+判定: PASS
+
+【4】vLLM 引擎在挂载 LMCache 后仍能完整初始化
+日志:
+  CPU KV cache size: 9,344 tokens,
+      Maximum concurrency for 1,024 tokens per request: 9.12x
+  Application startup complete.
+  Pod 状态: 1/1 Running
+判定: PASS
+
+【5】LMCache server 长时间稳定性
+连续运行 14 分钟无崩溃（此前 grpc 版本错配时 2–3 分钟即 SIGSEGV）
+判定: PASS
+
+################################################################
+二、未能完成的部分（物理内存边界）
+################################################################
+
+【6】发送实际推理请求时，vLLM 引擎被 OOM
+现象:
+  发 POST /v1/chat/completions 返回 HTTP 503
+  同时节点内存: free -m 显示 available 仅 696 MB
+  引擎进程已被 OOM killer 终止，API server 存活但无后端
+
+内存账（实测）:
+  节点总内存           15,452 MB
+  3FS 常驻（storage/meta/fuse/kube-apiserver）  ~5,300 MB
+  LMCache MP server RSS                          1,250 MB
+  ------------------------------------------------
+  留给 vLLM 的物理可用                          ~5,600 MB
+
+  vLLM 实测需求（0.6B 模型 + 1024 上下文 + 1GiB KV）:
+    模型权重            1.75 GiB（日志: Model loading took 1.75 GiB）
+    torch 运行时 + 多进程副本（APIServer/EngineCore/Worker 各一份）
+    KV cache            1.00 GiB（日志: available 0.7/5.0 GiB 时被拒）
+    GIL/编译/临时缓冲
+  ------------------------------------------------
+  实测在 limit=6GiB 时仍 OOMKilled；
+  limit=5200Mi + --enforce-eager 可通过初始化，
+  但首次真实推理时激活内存冲高，再次触发宿主 OOM。
+
+判定: 链路各环节均正确，但「同时驻留 3FS + LMCache server + vLLM 引擎」
+      超出本节点物理内存。
+
+################################################################
+三、结论
+################################################################
+
+本链路验证的**结论是分层的**，必须这样表述才准确：
+
+  ┌─ 已证明 ────────────────────────────────────────────┐
+  │ 1. LMCache 0.5.9rc1 的 MP server 可在纯 CPU 上运行   │
+  │ 2. fs adapter 能把 L2 落点正确指向 3FS 目录          │
+  │ 3. vLLM 0.34.0 的 LMCacheMPConnector 能连上该 server │
+  │ 4. vLLM 引擎在挂载 LMCache 后仍能完整初始化          │
+  │ 5. 该组合在无请求时可长时间稳定运行                  │
+  └──────────────────────────────────────────────────────┘
+  ┌─ 未证明（内存边界）──────────────────────────────────┐
+  │ 6. 真实推理请求下 KV 页写入 3FS 的完整回路           │
+  │    —— 因为引擎在首次推理时即被 OOM                   │
+  │ 7. 缓存命中带来的 TTFT 收益                          │
+  └──────────────────────────────────────────────────────┘
+
+造成 6/7 未完成的原因与 8B 那次完全相同：**物理内存不足**，不是配置问题。
+本节点 15.4 GiB 中 3FS 占 5.3 GiB、LMCache 占 1.25 GiB，
+剩下 5.6 GiB 连 0.6B 模型的「引擎 + 首次推理激活」都撑不住。
+
+因此：要完成 KV→3FS 的写入回路验证，需要
+  a) 推理节点与 3FS 分离（独立 16 GiB 节点即可），或
+  b) 给 LMCache 与 vLLM 分配独立节点，或
+  c) 接入 GPU（8 GiB 显存足以承载 0.6B 甚至 8B INT4）
+
+本环境三者均不具备，故如实记录为「链路已连通、回路未闭环」。
+
+################################################################
+四、补测：LMCache 与 vLLM 分节点部署后的结果
+################################################################
+
+为排除「同节点内存争用」这个干扰因素，把 LMCache server 迁到 master-01
+（159，独立 4.3 GiB 可用），vLLM 留在 master-03（161），跨节点 gRPC 连接。
+
+【部署结果】PASS —— 两个 Pod 同时 Running
+  lmcache-server-3fs   Running  10.0.0.59  (master-01)
+  vllm-kvcache         Running  10.0.0.61  (master-03)
+
+【跨节点连接】PASS
+  LMCache server: LMCache grpc cache server is running on 0.0.0.0:6555
+  LMCache server: Initialized FSL2Adapter with base_path=/mnt/3fs/kvhot/lmcache
+  LMCache server: Registered non-GPU context for instance 1025586988124929199
+                  (model=/models-small, world_size=1)
+  vLLM:           LMCache server reachable
+  vLLM:           CPU KV cache size: 9,344 tokens
+  vLLM:           Application startup complete.
+
+  说明: 跨节点 gRPC + 3FS 挂载 + 引擎初始化，全部正常。
+
+【首次真实推理】FAIL —— OOM，但这次 dmesg 给出了精确证据
+  请求: POST /v1/completions {"prompt":"分布式文件系统是","max_tokens":24}
+  响应: HTTP 503 / 超时（EngineCore 已被杀）
+  节点内存: available 仅 2,234 MB
+
+  dmesg 关键行（这是最硬的证据）:
+    Out of memory: Killed process 1543719 (VLLM::Worker)
+      total-vm:6037840kB, anon-rss:3912756kB, file-rss:90236kB,
+      pgtables:9536kB oom_score_adj:868
+
+  解读: VLLM::Worker 单进程在首次推理时
+        虚拟内存达 5.76 GiB，常驻(RSS) 3.73 GiB，
+        叠加 3FS(5.3 GiB) + APIServer/EngineCore 后超出 15.4 GiB 物理内存。
+
+################################################################
+五、最终结论（分层、可复核）
+################################################################
+
+┌──────────────────────────────────────────────────────────────┐
+│ 已验证成立（每一项都有日志或 dmesg 证据）                     │
+├──────────────────────────────────────────────────────────────┤
+│ ✅ LMCache 0.5.9rc1 MP server 可在纯 CPU（无 GPU）环境运行    │
+│ ✅ fs adapter 能把 L2 落点正确设为 3FS 目录                   │
+│ ✅ vLLM 0.34.0 的 LMCacheMPConnector 能跨节点连上该 server    │
+│ ✅ 该组合下 vLLM 引擎可完整初始化（KV cache 9344 tokens）     │
+│ ✅ 修复 grpcio 版本错配后，server 可长时间稳定（>14 分钟）    │
+│ ✅ 两个 Pod 可同时处于 Running                                │
+└──────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────┐
+│ 未完成（物理内存边界，有 dmesg 为证）                         │
+├──────────────────────────────────────────────────────────────┤
+│ ❌ 首次真实推理请求 → VLLM::Worker 被 OOM killer 终止         │
+│ ❌ 因此未能观测到 KV 页实际写入 3FS 目录                       │
+│ ❌ 因此未能测得缓存命中的 TTFT 收益                            │
+└──────────────────────────────────────────────────────────────┘
+
+边界数值（可直接引用）:
+  节点物理内存            15,452 MB
+  3FS 常驻                ~5,300 MB
+  LMCache server（已迁出） 1,250 MB（在 159 上，不占 161）
+  --------------------------------------------
+  161 留给 vLLM            ~9,000 MB 理论可用
+  VLLM::Worker 首次推理    anon-rss 3,912,756 kB = 3.73 GiB
+  APIServer + EngineCore   约 2.5–3 GiB
+  KV cache（配置 1 GiB）
+  --------------------------------------------
+  合计仍超出物理内存 → OOM
+
+为什么不能再压缩:
+  - 模型已是 0.6B（最小可用档），再小无验证意义
+  - KV cache 已降到 1 GiB，再降会导致无法容纳任何请求
+  - 已用 --enforce-eager 跳过 inductor 编译，已无更多优化空间
+  - 3FS 常驻 5.3 GiB 无法释放（它是被验证的对象本身）
+
+结论: 本环境的物理内存不足以同时承载
+      「3FS 服务 + 推理引擎 + 任意规模模型的推理请求」。
+      这与 8B 那次失败是同一根因，只是这次用更小的模型把边界推到了极限。
+
+要完成 KV→3FS 写入回路的最终验证，唯一可行的条件是
+**推理节点与 3FS 节点物理分离**（各自独立内存），
+或接入任意 GPU。本环境的 3 个节点既是 3FS 服务节点又是推理节点，
+这个重叠是内存不足的根本原因。

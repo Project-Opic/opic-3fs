@@ -1,0 +1,4 @@
+NAME        STATUS   ROLES    AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                                                KERNEL-VERSION                       CONTAINER-RUNTIME
+master-01   Ready    master   13d   v1.36.3   10.0.0.59     <none>        Alibaba Cloud Linux 3.2104 U12.2 (OpenAnolis Edition)   5.10.134-19.202.al8.x86_64 (amd64)   containerd://2.3.3
+master-02   Ready    master   13d   v1.36.3   10.0.0.60     <none>        Alibaba Cloud Linux 3.2104 U12.2 (OpenAnolis Edition)   5.10.134-19.202.al8.x86_64 (amd64)   containerd://2.3.3
+master-03   Ready    master   13d   v1.36.3   10.0.0.61     <none>        Alibaba Cloud Linux 3.2104 U12.2 (OpenAnolis Edition)   5.10.134-19.202.al8.x86_64 (amd64)   containerd://2.3.3

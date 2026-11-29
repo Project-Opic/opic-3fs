@@ -1,0 +1,176 @@
+# SGLang CPU 引擎 + HiCache→3FS 的测试 Pod。
+#
+# 关键设计（每一条都是踩坑后的结论，不要"简化"）：
+#
+# 1) 容器内自挂 3FS（D4 形态），不做 hostPath 挂载。
+#    USRBIO 要求 I/O 进程与 fuse daemon 共享 /dev/shm；宿主 fuse DS 没有 hostIPC，
+#    hostPath 挂进来的 /mnt/3fs 无法做 USRBIO 注册（symlink 返回 EIO）。
+#    见 docs/opic-k8s/decisions.md D4。
+#
+# 2) /dev/shm 必须显式放大。K8s 默认 64 MiB。
+#    常驻 shm ≈ 2 × page_bytes × entries × numjobs；
+#    本用例 page=64 tokens、8B 模型单 token KV 很小，取 2 GiB 留足余量。
+#
+# 3) 内存 limit 必须 < 节点可用内存，否则 OOM 会杀掉 3FS 的 storage 进程。
+#    161 可用约 6.3–8.3 GiB，这里 limit 设为 9Gi 并在 requests 上保守。
+#
+# 4) RDMA provider 与内核驱动强绑定，必须从宿主挂入，不能打进镜像。
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sglang-kvcache
+  namespace: 3fs-bench
+  labels:
+    app: sglang-kvcache
+spec:
+  restartPolicy: Never
+  # 固定到可用内存最大的 161，避免与 159/160 的 3FS 常驻内存抢页
+  nodeName: master-03
+  containers:
+    - name: sglang
+      image: registry.opic-dev.ccoe.vip:18700/opic/kvcache-e2e:v0.7
+      imagePullPolicy: IfNotPresent
+      # 用镜像自带的 bench-entrypoint 拉起 3FS 客户端再执行命令。
+      # 该 entrypoint 会在容器内 mount 3FS，使 USRBIO 与 fuse daemon 共享 /dev/shm
+      # （这正是决策 D4 要求的形态，不能用 hostPath 直接挂宿主挂载点）。
+      command: ["/usr/local/bin/bench-entrypoint"]
+      args:
+        - /bin/bash
+        - -lc
+        - |
+          set -e
+          echo "== 3FS 挂载状态 =="
+          mountpoint -q /mnt/3fs && ls /mnt/3fs || { echo "3FS 未挂载"; exit 1; }
+          echo "== 版本自检 =="
+          python3 -c "import sglang, vllm, lmcache; print('sglang', sglang.__version__); print('vllm', vllm.__version__); print('lmcache', lmcache.__version__)"
+          echo "== 启动 SGLang CPU + HiCache(hf3fs) =="
+          exec python3 -m sglang.launch_server \
+            --model-path /models \
+            --quantization awq \
+            --device cpu \
+            --attention-backend intel_amx \
+            --tp 1 \
+            --trust-remote-code \
+            --host 0.0.0.0 --port 30000 \
+            --page-size 64 \
+            --context-length 4096 \
+            --max-total-tokens 2048 \
+            --chunked-prefill-size 512 \
+            --enable-hierarchical-cache \
+            --hicache-host-memory-mode buffer_only \
+            --hicache-storage-backend hf3fs \
+            --hicache-storage-prefetch-policy wait_complete \
+            --hicache-io-backend kernel \
+            --hicache-mem-layout page_first \
+            --hicache-write-policy write_through \
+            --hicache-host-memory-fraction 0.15 \
+            --enable-metrics \
+            --mem-fraction-static 0.9
+      env:
+        - name: SGLANG_USE_CPU_ENGINE
+          value: "1"
+        - name: FS3_MGMTD_ADDRS
+          value: "10.68.1.95,10.68.2.181"
+        - name: FS3_CLUSTER_ID
+          value: "containerized"
+        - name: FS3_MOUNT
+          value: "/mnt/3fs"
+        # 模型是本地目录，强制离线，避免 transformers 试图把它当 Hub repo id 解析
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: HF_HOME
+          value: "/tmp/hf"
+        # HiCache hf3fs 后端读取的配置文件路径。
+        # 变量名必须与 sglang 源码一致：HiCacheHF3FS.default_env_var
+        - name: SGLANG_HICACHE_HF3FS_CONFIG_PATH
+          value: "/etc/hicache/hf3fs.json"
+      securityContext:
+        privileged: true
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "2Gi"
+        limits:
+          cpu: "4"
+          memory: "11Gi"
+      ports:
+        - containerPort: 30000
+          name: http
+      volumeMounts:
+        - name: token
+          mountPath: /etc/token
+          readOnly: true
+        - name: dshm
+          mountPath: /dev/shm
+        - name: ibverbs-providers
+          mountPath: /usr/lib64/libibverbs
+          readOnly: true
+        - name: ibverbs-conf
+          mountPath: /etc/libibverbs.d
+          readOnly: true
+        - name: erdma-lib
+          mountPath: /usr/lib64/liberdma.so.1.0.56.2
+          readOnly: true
+        - name: rdma-devices
+          mountPath: /dev/infiniband
+        - name: fuse-device
+          mountPath: /dev/fuse
+        - name: models
+          mountPath: /models
+          readOnly: true
+        - name: hicache-config
+          mountPath: /etc/hicache
+  volumes:
+    - name: dshm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 2Gi
+    - name: token
+      secret:
+        secretName: root-token-3fs
+    - name: ibverbs-providers
+      hostPath:
+        path: /usr/lib64/libibverbs
+        type: Directory
+    - name: ibverbs-conf
+      hostPath:
+        path: /etc/libibverbs.d
+        type: Directory
+    - name: erdma-lib
+      hostPath:
+        path: /usr/lib64/liberdma.so.1.0.56.2
+        type: File
+    - name: rdma-devices
+      hostPath:
+        path: /dev/infiniband
+        type: Directory
+    - name: fuse-device
+      hostPath:
+        path: /dev/fuse
+        type: CharDevice
+    # 权重放在宿主数据盘，避免每次重启重新下载
+    - name: models
+      hostPath:
+        path: /mnt/data0/models
+        type: Directory
+    - name: hicache-config
+      configMap:
+        name: sglang-hicache-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sglang-hicache-config
+  namespace: 3fs-bench
+data:
+  hf3fs.json: |
+    {
+      "file_path_prefix": "/mnt/3fs/kvhot/hicache",
+      "file_size": 10737418240,
+      "numjobs": 16,
+      "entries": 8,
+      "client_timeout": 5
+    }

@@ -1,0 +1,7 @@
+Filesystem          Type        Size  Used Avail Use% Mounted on
+hf3fs.containerized fuse.hf3fs  3.0T   52G  2.9T   2% /mnt/3fs
+
+3fs-virt
+bench
+kvcold
+kvhot

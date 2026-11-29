@@ -1,0 +1,80 @@
+# 诊断 Job：在真实容器里逐一验证「引擎能否加载本地 AWQ 模型」，
+# 不进入 K8s Service 层，输出直接打日志。
+#
+# 用途：SGLang / vLLM 对「本地目录形式的模型路径」处理方式不同，
+# 报错常被上层 try/except 掩盖。用一个显式诊断 Job 可以拿到真实异常。
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: diag-engines
+  namespace: 3fs-bench
+spec:
+  restartPolicy: Never
+  nodeName: master-03
+  containers:
+    - name: diag
+      image: registry.opic-dev.ccoe.vip:18700/opic/kvcache-e2e:v0.7
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/bash", "-lc"]
+      args:
+        - |
+          echo "===== 1. 版本 ====="
+          python3 -c "import torch,vllm,lmcache,sglang; print('torch',torch.__version__); print('vllm',vllm.__version__); print('lmcache',lmcache.__version__); print('sglang',sglang.__version__)"
+
+          echo "===== 2. 模型文件 ====="
+          ls -la /models/ | head -20
+          echo "--- config.json ---"
+          head -c 600 /models/config.json
+          echo
+
+          echo "===== 3. transformers 能否解析本地配置 ====="
+          python3 - <<'PY'
+          from transformers import AutoConfig
+          try:
+              c = AutoConfig.from_pretrained("/models", trust_remote_code=True, local_files_only=True)
+              print("AutoConfig OK:", type(c).__name__, "| model_type:", getattr(c,"model_type","?"))
+          except Exception as e:
+              print("AutoConfig FAILED:", repr(e)[:400])
+          PY
+
+          echo "===== 4. sglang 的 get_config ====="
+          python3 - <<'PY'
+          from sglang.srt.utils.hf_transformers_utils import get_config
+          try:
+              c = get_config("/models", trust_remote_code=True)
+              print("sglang get_config OK:", type(c).__name__)
+          except Exception as e:
+              print("sglang get_config FAILED:", repr(e)[:600])
+          PY
+
+          echo "===== 5. vLLM 能否识别模型架构与量化 ====="
+          python3 - <<'PY'
+          try:
+              from vllm.transformers_utils.config import get_config as vget
+              c = vget("/models", trust_remote_code=True)
+              print("vllm get_config OK:", type(c).__name__, "| quant:", getattr(c,"quantization_config",None) is not None)
+          except Exception as e:
+              print("vllm get_config FAILED:", repr(e)[:600])
+          PY
+
+          echo "===== 6. 内存 ====="
+          free -m
+          echo "===== DONE ====="
+      env:
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+      resources:
+        requests: {cpu: "200m", memory: "1Gi"}
+        limits:   {cpu: "2",    memory: "6Gi"}
+      volumeMounts:
+        - name: models
+          mountPath: /models
+          readOnly: true
+  volumes:
+    - name: models
+      hostPath:
+        path: /mnt/data0/models
+        type: Directory

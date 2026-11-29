@@ -1,0 +1,64 @@
+# 最小化验证 Pod：只跑 vLLM（不挂 LMCache、不挂 3FS），
+# 目的是先把「vLLM 能否在 CPU 上加载 AWQ 并推理」这件事单独确认。
+#
+# 为什么要先隔离：SGLang 在 CPU 上加载 AWQ 需要把权重按 AMX 布局重打包，
+# 内存峰值超过节点可用量而 OOM。vLLM 走 CPUWNA16 内核，理论上不需重打包。
+# 先把这条路径证伪/证实，再决定是否引入 LMCache 与 3FS。
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vllm-smoke-small
+  namespace: 3fs-bench
+spec:
+  restartPolicy: Never
+  nodeName: master-03
+  containers:
+    - name: vllm
+      image: registry.opic-dev.ccoe.vip:18700/opic/kvcache-e2e:v0.7
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/bash", "-lc"]
+      args:
+        - |
+          set -x
+          python3 -c "import torch,vllm; print('torch',torch.__version__,'vllm',vllm.__version__)"
+          # libiomp5.so 在 /usr/local/lib（不是 torch/lib），实测确认
+          export LD_PRELOAD=/usr/local/lib/libiomp5.so
+          exec vllm serve /models-small \
+            --dtype bfloat16 \
+            --max-model-len 4096 \
+            --host 0.0.0.0 --port 8000
+      env:
+        - name: VLLM_CPU_OMP_THREADS_BIND
+          value: "0-3"
+        - name: VLLM_CPU_KVCACHE_SPACE
+          value: "2"
+        - name: VLLM_TARGET_DEVICE
+          value: "cpu"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+        - name: HF_HOME
+          value: "/tmp/hf"
+      resources:
+        requests: {cpu: "500m", memory: "2Gi"}
+        limits:   {cpu: "4",    memory: "11Gi"}
+      ports:
+        - containerPort: 8000
+          name: http
+      volumeMounts:
+        - name: models
+          mountPath: /models-small
+          readOnly: true
+        - name: dshm
+          mountPath: /dev/shm
+  volumes:
+    - name: models
+      hostPath:
+        path: /mnt/data0/models-small
+        type: Directory
+    - name: dshm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 1Gi

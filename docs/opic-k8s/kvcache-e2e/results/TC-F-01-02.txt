@@ -1,0 +1,27 @@
+########## TC-F-01 单副本 (RF=1, /mnt/3fs/kvcold) ##########
+--- 挂载点信息 ---
+fstype=fuseblk blocks=1535250 bsize=2097152 avail_blocks=1519271
+--- 写 256 MiB ---
+写耗时: 1.496080356 s
+写带宽: 171.11 MiB/s
+--- 回读校验 ---
+写入 sha256: c928e110877b16770d8fee22fbbe41851dc794a163886c2f4c9c860ceaea0332
+回读 sha256: c928e110877b16770d8fee22fbbe41851dc794a163886c2f4c9c860ceaea0332
+结果: PASS (数据一致)
+--- 冷读带宽（drop 页面缓存后）---
+冷读耗时: .463744163 s
+冷读带宽: 552.02 MiB/s
+
+########## TC-F-02 双副本 (RF=2, /mnt/3fs/kvhot) ##########
+fstype=fuseblk blocks=1535250 bsize=2097152 avail_blocks=1519300
+--- 写 256 MiB（3 次取中位数）---
+  第 1 次: 2.299399809 s -> 111.33 MiB/s
+  第 2 次: 2.947332270 s -> 86.85 MiB/s
+  第 3 次: 2.920839453 s -> 87.64 MiB/s
+--- 回读校验 ---
+写入 sha256: 36243a84a43a8d630f4903a9bf8f4167f439831dffe0ac5e59f677d0c3d4cdc9
+回读 sha256: 36243a84a43a8d630f4903a9bf8f4167f439831dffe0ac5e59f677d0c3d4cdc9
+结果: PASS (数据一致)
+
+########## 清理 ----------
+done

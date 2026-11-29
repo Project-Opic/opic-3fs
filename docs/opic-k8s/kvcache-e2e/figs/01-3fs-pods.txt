@@ -1,0 +1,21 @@
+NAME                                    READY   STATUS    RESTARTS       AGE   IP            NODE        NOMINATED NODE   READINESS GATES
+admin-cli-3fs                           1/1     Running   0              10d   10.68.0.175   master-02   <none>           <none>
+fdb-meta-3fs-cluster-controller-71687   2/2     Running   3 (7d5h ago)   13d   10.68.1.156   master-01   <none>           <none>
+fdb-meta-3fs-log-20767                  2/2     Running   3 (7d5h ago)   13d   10.68.1.127   master-01   <none>           <none>
+fdb-meta-3fs-log-26749                  2/2     Running   0              13d   10.68.2.172   master-03   <none>           <none>
+fdb-meta-3fs-log-49750                  2/2     Running   0              13d   10.68.2.64    master-03   <none>           <none>
+fdb-meta-3fs-log-66567                  2/2     Running   0              13d   10.68.0.206   master-02   <none>           <none>
+fdb-meta-3fs-storage-83833              2/2     Running   3 (7d5h ago)   13d   10.68.1.150   master-01   <none>           <none>
+fdb-meta-3fs-storage-86065              2/2     Running   0              13d   10.68.2.221   master-03   <none>           <none>
+fdb-meta-3fs-storage-89333              2/2     Running   0              13d   10.68.0.108   master-02   <none>           <none>
+fuse-3fs-ltjxh                          1/1     Running   0              9d    10.68.2.61    master-03   <none>           <none>
+fuse-3fs-plxd5                          1/1     Running   0              9d    10.68.1.196   master-01   <none>           <none>
+fuse-3fs-z9n9r                          1/1     Running   0              9d    10.68.0.179   master-02   <none>           <none>
+meta-3fs-100                            1/1     Running   5 (7d5h ago)   9d    10.68.1.19    master-01   <none>           <none>
+meta-3fs-101                            1/1     Running   1 (10h ago)    9d    10.68.2.196   master-03   <none>           <none>
+meta-3fs-102                            1/1     Running   0              9d    10.68.0.114   master-02   <none>           <none>
+mgmtd-3fs-1                             1/1     Running   1 (7d8h ago)   9d    10.68.2.181   master-03   <none>           <none>
+mgmtd-3fs-2                             1/1     Running   1 (8d ago)     9d    10.68.1.95    master-01   <none>           <none>
+storage-3fs-10000                       1/1     Running   1 (10h ago)    9d    10.68.2.204   master-03   <none>           <none>
+storage-3fs-10001                       1/1     Running   0              9d    10.68.0.207   master-02   <none>           <none>
+storage-3fs-10002                       1/1     Running   2 (7d5h ago)   9d    10.68.1.223   master-01   <none>           <none>

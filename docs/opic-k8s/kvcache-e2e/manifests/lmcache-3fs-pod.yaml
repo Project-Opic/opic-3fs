@@ -1,0 +1,164 @@
+# 降级验证：vLLM(CPU) → LMCache(MP server) → 3FS 的完整卸载链路。
+#
+# 为什么是「降级」：本环境节点内存不足以承载 Qwen3-8B（见报告 §8.1.1），
+# 因此用 Qwen3-0.6B 验证**链路正确性**，而不是 8B 的规模指标。
+#
+# 为什么是两个独立 Pod：
+#   同 Pod 内两容器共享 cgroup 内存预算，实测会把 vLLM 挤到 OOMKilled。
+#   拆开后各自拥有独立预算，用 hostNetwork 共享节点 loopback 互相访问。
+#
+# 为什么用 fs adapter 而不是 hf3fs adapter：
+#   pip 版 LMCache 0.5.9rc1 没有编译 lmcache_hf3fs 扩展（需 BUILD_HF3FS=1）。
+#   fs adapter 的 base_path 指向 3FS 挂载目录，数据仍落在 3FS，
+#   区别是走 POSIX 而非 USRBIO 零拷贝 —— 报告中不得混淆这两者。
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lmcache-server-3fs
+  namespace: 3fs-bench
+  labels:
+    app: lmcache-server-3fs
+spec:
+  restartPolicy: Never
+  nodeName: master-01
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  containers:
+    - name: lmcache-server
+      image: registry.opic-dev.ccoe.vip:18700/opic/kvcache-e2e:v0.7
+      imagePullPolicy: IfNotPresent
+      command: ["/usr/local/bin/bench-entrypoint"]
+      args:
+        - /bin/bash
+        - -lc
+        - |
+          set -e
+          for i in $(seq 1 60); do mountpoint -q /mnt/3fs && break; sleep 2; done
+          mountpoint -q /mnt/3fs || { echo "3FS 未挂载"; exit 1; }
+          mkdir -p /mnt/3fs/kvhot/lmcache
+          echo "== 3FS 就绪 =="
+          exec python3 -m lmcache.v1.multiprocess.server \
+            --host 0.0.0.0 --port 6555 \
+            --prometheus-port 19090 \
+            --supported-transfer-mode engine_driven \
+            --l1-size-gb 1 \
+            --no-l1-use-lazy \
+            --eviction-policy LRU \
+            --max-workers 1 \
+            --l2-adapter '{"type":"fs","base_path":"/mnt/3fs/kvhot/lmcache"}'
+      env:
+        - name: FS3_MGMTD_ADDRS
+          value: "10.68.1.95,10.68.2.181"
+        - name: FS3_CLUSTER_ID
+          value: "containerized"
+        - name: FS3_MOUNT
+          value: "/mnt/3fs"
+        - name: LMCACHE_LOG_LEVEL
+          value: "INFO"
+        - name: CUDA_VISIBLE_DEVICES
+          value: ""
+      securityContext:
+        privileged: true
+      resources:
+        requests: {cpu: "200m", memory: "800Mi"}
+        limits:   {cpu: "2",    memory: "2Gi"}
+      volumeMounts:
+        - name: token
+          mountPath: /etc/token
+          readOnly: true
+        - name: dshm
+          mountPath: /dev/shm
+        - name: ibverbs-providers
+          mountPath: /usr/lib64/libibverbs
+          readOnly: true
+        - name: ibverbs-conf
+          mountPath: /etc/libibverbs.d
+          readOnly: true
+        - name: erdma-lib
+          mountPath: /usr/lib64/liberdma.so.1.0.56.2
+          readOnly: true
+        - name: rdma-devices
+          mountPath: /dev/infiniband
+        - name: fuse-device
+          mountPath: /dev/fuse
+  volumes:
+    - name: dshm
+      emptyDir: {medium: Memory, sizeLimit: 1Gi}
+    - name: token
+      secret: {secretName: root-token-3fs}
+    - name: ibverbs-providers
+      hostPath: {path: /usr/lib64/libibverbs, type: Directory}
+    - name: ibverbs-conf
+      hostPath: {path: /etc/libibverbs.d, type: Directory}
+    - name: erdma-lib
+      hostPath: {path: /usr/lib64/liberdma.so.1.0.56.2, type: File}
+    - name: rdma-devices
+      hostPath: {path: /dev/infiniband, type: Directory}
+    - name: fuse-device
+      hostPath: {path: /dev/fuse, type: CharDevice}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vllm-kvcache
+  namespace: 3fs-bench
+  labels:
+    app: vllm-kvcache
+spec:
+  restartPolicy: Never
+  nodeName: master-03
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  containers:
+    - name: vllm
+      image: registry.opic-dev.ccoe.vip:18700/opic/kvcache-e2e:v0.7
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/bash", "-lc"]
+      args:
+        - |
+          set -e
+          echo "== 等待 LMCache server =="
+          for i in $(seq 1 150); do
+            python3 -c "import socket;socket.create_connection(('10.26.8.159',6555),2)" 2>/dev/null && break
+            sleep 2
+          done
+          python3 -c "import socket;socket.create_connection(('10.26.8.159',6555),2);print('LMCache server reachable')"
+          export LD_PRELOAD=/usr/local/lib/libiomp5.so
+          exec vllm serve /models-small \
+            --dtype bfloat16 \
+            --max-model-len 1024 \
+            --host 0.0.0.0 --port 8000 \
+            --no-enable-prefix-caching \
+            --enforce-eager \
+            --kv-transfer-config '{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"grpc://10.26.8.159","lmcache.mp.port":6555,"lmcache.mp.use_vmm_api":false}}'
+      env:
+        - name: VLLM_CPU_OMP_THREADS_BIND
+          value: "0-3"
+        - name: VLLM_CPU_KVCACHE_SPACE
+          value: "1"
+        - name: VLLM_TARGET_DEVICE
+          value: "cpu"
+        - name: PYTHONHASHSEED
+          value: "1"
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        - name: TRANSFORMERS_OFFLINE
+          value: "1"
+      resources:
+        requests: {cpu: "500m", memory: "2Gi"}
+        limits:   {cpu: "4",    memory: "7Gi"}
+      ports:
+        - containerPort: 8000
+          name: http
+      volumeMounts:
+        - name: models
+          mountPath: /models-small
+          readOnly: true
+        - name: dshm
+          mountPath: /dev/shm
+  volumes:
+    - name: dshm
+      emptyDir: {medium: Memory, sizeLimit: 2Gi}
+    - name: models
+      hostPath: {path: /mnt/data0/models-small, type: Directory}

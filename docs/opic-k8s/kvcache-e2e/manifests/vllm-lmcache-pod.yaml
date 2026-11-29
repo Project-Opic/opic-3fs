@@ -1,0 +1,160 @@
+# vLLM 0.34.0 (CPU) + LMCache 0.5.9rc1 + 3FS(hf3fs L2) 的测试 Pod。
+#
+# 与 sglang-kvcache-pod.yaml 并列放置，用于「同一负载、两个引擎」的对照。
+# 两个 Pod 不同时运行 —— 节点可用内存只有 6–8 GiB，同时起两个 8B 引擎必然 OOM。
+#
+# 关键点：
+#   - vLLM CPU 需要 LD_PRELOAD 里带 libiomp5.so，否则 OpenMP 线程行为异常；
+#   - LMCache 的 hf3fs L2 通过 YAML 配置 mount_point + base_paths 指向 3FS 目录；
+#   - /dev/shm 需放大（vLLM 多进程 + LMCache shm 通道）。
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vllm-lmcache
+  namespace: 3fs-bench
+  labels:
+    app: vllm-lmcache
+spec:
+  restartPolicy: Never
+  nodeName: master-03
+  containers:
+    - name: vllm
+      image: registry.opic-dev.ccoe.vip:18700/opic/kvcache-e2e:v0.7
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/bash", "-lc"]
+      args:
+        - |
+          set -e
+          echo "== 等待 3FS 挂载 =="
+          for i in $(seq 1 60); do mountpoint -q /mnt/3fs && break; sleep 2; done
+          mountpoint -q /mnt/3fs || { echo "3FS 未挂载"; exit 1; }
+
+          echo "== 版本自检 =="
+          python3 -c "import vllm, lmcache; print('vllm', vllm.__version__); print('lmcache', lmcache.__version__)"
+
+          echo "== 启动 vLLM + LMCache =="
+          export LD_PRELOAD="$(python3 -c 'import torch,os;print(os.path.join(os.path.dirname(torch.__file__),"lib","libiomp5.so"))' 2>/dev/null):${LD_PRELOAD}"
+          exec vllm serve /models \
+            --device cpu \
+            --dtype bfloat16 \
+            --quantization awq \
+            --max-model-len 8192 \
+            --host 0.0.0.0 --port 8000 \
+            --kv-transfer-config '{
+                "kv_connector": "LMCacheConnectorV1",
+                "kv_role": "kv_both",
+                "kv_connector_extra_config": {
+                  "lmcache_config_file": "/etc/lmcache/lmcache.yaml"
+                }
+              }'
+      env:
+        - name: FS3_MGMTD_ADDRS
+          value: "10.68.1.95,10.68.2.181"
+        - name: FS3_CLUSTER_ID
+          value: "containerized"
+        - name: FS3_MOUNT
+          value: "/mnt/3fs"
+        - name: VLLM_CPU_OMP_THREADS_BIND
+          value: "0-3"
+        # 关键：CPU 后端用 VLLM_CPU_KVCACHE_SPACE 控制 KV cache 空间（单位 GiB），
+        # --gpu-memory-utilization 在 CPU 上不生效（源码见 vllm/envs.py:946-950）。
+        # 节点可用内存约 6–8 GiB，权重占 6.1 GB，这里给 KV 留 2 GiB。
+        - name: VLLM_CPU_KVCACHE_SPACE
+          value: "2"
+        # CPU 后端不需要 CUDA，显式关闭以免探测
+        - name: VLLM_TARGET_DEVICE
+          value: "cpu"
+      securityContext:
+        privileged: true
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "2Gi"
+        limits:
+          cpu: "4"
+          memory: "9Gi"
+      ports:
+        - containerPort: 8000
+          name: http
+      volumeMounts:
+        - name: token
+          mountPath: /etc/token
+          readOnly: true
+        - name: dshm
+          mountPath: /dev/shm
+        - name: ibverbs-providers
+          mountPath: /usr/lib64/libibverbs
+          readOnly: true
+        - name: ibverbs-conf
+          mountPath: /etc/libibverbs.d
+          readOnly: true
+        - name: erdma-lib
+          mountPath: /usr/lib64/liberdma.so.1.0.56.2
+          readOnly: true
+        - name: rdma-devices
+          mountPath: /dev/infiniband
+        - name: fuse-device
+          mountPath: /dev/fuse
+        - name: models
+          mountPath: /models
+          readOnly: true
+        - name: lmcache-config
+          mountPath: /etc/lmcache
+  volumes:
+    - name: dshm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 2Gi
+    - name: token
+      secret:
+        secretName: root-token-3fs
+    - name: ibverbs-providers
+      hostPath:
+        path: /usr/lib64/libibverbs
+        type: Directory
+    - name: ibverbs-conf
+      hostPath:
+        path: /etc/libibverbs.d
+        type: Directory
+    - name: erdma-lib
+      hostPath:
+        path: /usr/lib64/liberdma.so.1.0.56.2
+        type: File
+    - name: rdma-devices
+      hostPath:
+        path: /dev/infiniband
+        type: Directory
+    - name: fuse-device
+      hostPath:
+        path: /dev/fuse
+        type: CharDevice
+    - name: models
+      hostPath:
+        path: /mnt/data0/models
+        type: Directory
+    - name: lmcache-config
+      configMap:
+        name: lmcache-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lmcache-config
+  namespace: 3fs-bench
+data:
+  # LMCache v1 配置：L1 用 CPU 内存，L2 用 hf3fs 原生 C++ 连接器落到 3FS
+  lmcache.yaml: |
+    chunk_size: 256
+    local_cpu: true
+    max_local_cpu_size: 1.5
+    enable_async_loading: true
+    internal_api_server_enabled: false
+    l2_adapters:
+      - type: hf3fs
+        mount_point: /mnt/3fs
+        base_paths:
+          - kvhot
+        ior_entries: 8
+        io_depth: 8
+        numa_id: 0

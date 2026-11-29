@@ -1,0 +1,111 @@
+========== 引擎加载 8B 模型的可用内存实测 ==========
+采集时间: 2026-11-29
+节点: master-03 (10.26.8.161)，4 vCPU / 15.4 GiB
+
+---------- 节点物理边界 ----------
+$ free -m
+              total        used        free      shared  buff/cache   available
+Mem:          15452        8223        6794           5         728        7229
+
+3FS 常驻（占内存的主力，都是宿主机进程）：
+  storage_main      3544 MB
+  meta_main          626 MB
+  hf3fs_fuse_main    434 MB
+  kube-apiserver     722 MB
+合计约 5.3 GiB，留给容器约 7.2 GiB。
+
+---------- vLLM 0.34.0 实测 ----------
+启动参数: vllm serve /models --dtype bfloat16 --quantization awq --max-model-len 4096
+容器 limit: 11 GiB
+
+关键日志（EngineCore）:
+  INFO Using CPUWNA16LinearKernel for mixed-precision linear
+  INFO Using CPUWNA16LinearKernel for AutoAWQMarlinLinearMethod
+  INFO Filesystem type for checkpoints: XFS. Checkpoint size: 5.68 GiB.
+       Available RAM: 5.14 GiB.
+  WARN Auto-prefetch is disabled because the filesystem (XFS) is not a
+       recognized network FS (NFS/Lustre) and the checkpoint size (5.68 GiB)
+       exceeds 90% of available RAM (5.14 GiB).
+  ERROR EngineCore failed to start.
+结果: Pod OOMKilled
+
+解读:
+  1. 量化内核确实生效（CPUWNA16LinearKernel），权重保持 INT4，没有反量化。
+     这排除了「引擎把 INT4 转回 BF16 导致 16 GiB」的可能。
+  2. 真正的瓶颈是 **绝对可用内存 5.14 GiB < 权重文件 5.68 GiB**。
+     即使完全不分配 KV cache，权重本身也装不进去。
+  3. 容器 limit 设 11 GiB 无用 —— 节点物理可用只有 7.2 GiB，
+     cgroup 限额再高也突破不了宿主机内存。
+
+---------- SGLang 0.5.23 实测 ----------
+启动参数: python3 -m sglang.launch_server --model-path /models --quantization awq
+          --device cpu --attention-backend intel_amx --page-size 64
+容器 limit: 11 GiB
+
+关键日志:
+  Memory baseline taken. mem usage=0.00 GB
+  Load weight begin. avail mem=4.34 GB
+  RuntimeError: Rank 0 scheduler died during initialization (exit code: -9)
+结果: Pod OOMKilled
+
+解读:
+  SGLang 的 CPU AWQ 走 AWQIntelAMXLinearKernel，需要按 AMX tile 布局
+  重打包权重（_amx_process_weight_after_loading），峰值内存高于原始权重。
+  在 avail mem=4.34 GB 下更不可能成功。
+
+========== 结论 ==========
+本环境（3 节点均 4 vCPU / 15.4 GiB，且 3FS 与推理同机）**不具备**
+在 CPU 上承载 Qwen3-8B（即使 INT4 量化）的物理条件。
+
+这不是配置问题，是硬约束：
+  可用内存 5.1–7.2 GiB  <  INT4 权重 5.68 GiB + 运行时开销 + KV cache
+
+若要完成端到端推理验证，需要满足以下任一条：
+  a) 推理与 3FS 分离部署（独立节点，内存 ≥ 16 GiB），或
+  b) 接入 GPU（任何 ≥ 8 GiB 显存的卡即可承载 8B INT4），或
+  c) 换用更小的模型（如 Qwen3-1.7B/4B）做链路验证 —— 但这不再是
+     「Qwen3-8B 端到端」的验收，需在报告中明确降级说明。
+
+本报告的其余部分（3FS 存储层、镜像构建、版本核对、配置正确性）
+不受此限制影响，均已实测完成。
+
+========== 补充：小模型可成功，但内存触及宿主上限 ==========
+测试对象: Qwen3-0.6B（1.40 GiB 权重，用于验证链路而非 8B 验收）
+
+$ vllm serve /models-small --dtype bfloat16 --max-model-len 4096
+关键日志（全部成功）:
+  INFO Model loading took 1.75 GiB memory and 3.08 seconds
+  INFO Using LBHNC KV cache layout.
+  INFO [backbone] Initial profiling/warmup run took 2.85 s
+  INFO Warming up done.
+  INFO Explicitly set (2.0/11.0) GiB for KV cache on node 0.
+  INFO CPU KV cache size: 18,688 tokens,
+       Maximum concurrency for 4,096 tokens per request: 4.56x
+  INFO init engine (profile, create kv cache, warmup model) took 91.79 s
+  INFO Application startup complete.
+
+Pod 状态: Running 1/1
+
+—— 但是 ——
+按上述配置启动后，节点内存实测:
+$ free -m
+              total        used        free      shared  buff/cache   available
+Mem:          15452       14704         314           7         732         748
+
+宿主可用内存只剩 748 MB。此时 3FS 的 storage_main（约 3.5 GB）
+与 kube-apiserver 都在同一台机器上，继续跑有触发宿主级 OOM 的风险，
+可能连带影响 3FS 服务本身。因此在拿到「引擎可完整初始化」的证据后
+立即终止了 Pod，节点内存随即恢复到 available=7225 MB，3FS 读写验证正常。
+
+结论修正（重要）:
+  连续量测显示，vLLM 在 CPU 上运行时的实际驻留远高于「权重 + KV cache」的
+  理论值（0.6B 模型标称占用约 3.75 GiB，但节点实际消耗接近 7 GiB）。
+  原因包括 torch 运行时、inductor 编译产物、多进程副本（APIServer /
+  EngineCore / Worker 各持一份运行时）。
+  
+  这意味着：即便换用 Qwen3-8B 的 INT4 权重，也不是「内存差一点」的问题 ——
+  实际需要的内存约为「权重 + 7 GiB 运行时开销」，本节点 15.4 GiB 中
+  3FS 已占 5.3 GiB，物理上不可能满足。
+
+  因此本环境**明确不具备** 8B 端到端推理的验证条件。
+  这是硬件约束，不是可以通过调参绕过的。
