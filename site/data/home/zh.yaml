@@ -1,0 +1,41 @@
+sections: [hero, cards, cta]
+
+hero:
+  align: center
+  eyebrow: 'OPIC 智算底座 · 分布式文件系统'
+  title_lines:
+    - words: [{ text: '为 AI 训练与推理，' }]
+    - words: [{ text: '提供可复现的 3FS 基线。' }]
+  lead: '上游 3FS + K8s DNS 补丁 + openEuler/clang 17 构建；HA Helm chart、FDB operator、验收与升级 runbook 一体交付。'
+  actions:
+    - { label: '阅读文档', url: docs/, icon: fa-solid fa-book, style: primary }
+    - { label: '查看架构决策', url: design/, icon: fa-solid fa-code-branch, style: ghost }
+
+cards:
+  eyebrow: 工程资产
+  title: '发行版文档与交付资产'
+  columns: 4
+  items:
+    - title: '文档'
+      desc: '定位、快速开始、架构、部署、运维、参考与 FAQ。'
+      icon: fa-solid fa-book-open
+      url: docs/
+    - title: '设计'
+      desc: 'ADR：源码基线、day-2 控制面与 KV-Cache 准入。'
+      icon: fa-solid fa-code-branch
+      url: design/
+    - title: '贡献'
+      desc: 'SDD 工作流与两层工作记忆规范。'
+      icon: fa-solid fa-people-group
+      url: contribute/
+    - title: '博客'
+      desc: '发布公告与工程动态。'
+      icon: fa-solid fa-pen-nib
+      url: blog/
+
+cta:
+  title: '从源码基线到 HA 集群，按验收门禁交付。'
+  text: '编译 5 个核心二进制、构建运行镜像、部署 FDB 与 Helm chart，最后用 `acceptance.sh` 收口。'
+  label: '快速开始'
+  url: docs/quickstart/
+  style: primary

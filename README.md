@@ -1,3 +1,6 @@
+> 📚 **完整工程文档 / Documentation**: <https://project-opic.github.io/opic-3fs/>  
+> 文档驱动开发（SDD）：开工先读 [`AGENTS.md`](AGENTS.md)，需求与设计见 [`docs/specs/`](docs/specs/)。
+
 #  Fire-Flyer File System
 
 > **OPIC 智算底座专有发行版（opic-3fs）**：本仓库是 OPIC 环境使用的 3FS 源码基线——上游

@@ -1,0 +1,59 @@
+# OINK 站点配置 — OPIC 3FS — 智算文件系统发行版
+# 本地预览: cd site && make dev       （使用本地 oink 主题，离线可用）
+# 生产构建: hugo --environment production（主题经 Hugo Module 从 Go Proxy 拉取）
+title: &siteTitle 'OPIC 3FS — 智算文件系统发行版'
+baseURL: https://project-opic.github.io/opic-3fs/
+defaultContentLanguage: zh
+enableGitInfo: true
+enableRobotsTXT: true
+enableEmoji: true
+timeZone: Asia/Shanghai
+
+languages:
+  zh:
+    label: 简体中文
+    locale: zh-CN
+    weight: 1
+    title: *siteTitle
+    hasCJKLanguage: true
+    params:
+      description: '基于 deepseek-ai/3FS 的 OPIC 专有发行版：openEuler + clang 17 构建基线、K8s DNS 补丁、HA Helm chart、FDB 与全生命周期运维。'
+
+markup:
+  goldmark:
+    renderer:
+      unsafe: true
+    parser:
+      attribute:
+        block: true
+      wrapStandAloneImageWithinParagraph: false
+  highlight:
+    noClasses: false
+
+outputs:
+  home: [HTML, RSS, markdown, LLMS]
+  page: [HTML, markdown]
+  section: [HTML, RSS, print, markdown]
+
+params:
+  offline_search: true
+  copyright:
+    authors: OPIC Platform
+    from_year: 2026
+  footer_center_info: '文档驱动开发 · Document-Driven Development'
+  ui:
+    compare: true
+    preset: paper
+    preset_menu: [paper, slate, ink, terminal]
+    dark_mode: true
+    section_index: cards
+    blog_index: cards
+    sidebar_menu_foldable: true
+    sidebar_icon_policy: groups
+    backlinks: true
+  github_repo: https://github.com/Project-Opic/opic-3fs
+  github_branch: main
+
+module:
+  imports:
+    - path: github.com/pgsty/oink
