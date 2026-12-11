@@ -48,3 +48,4 @@ OPIC 3FS 是面向智算底座的 3FS 专有发行版：上游 `deepseek-ai/3FS`
 | 日期 | 主题 | 记录 |
 |---|---|---|
 | 2026-12-11 | 文档站上线 + SDD 流程建立 | `docs/sessions/2026-12-11-docs-bootstrap.md` |
+| 2026-12-11 | 栏目卡片链接 404 排查与修复（OINK v1.7.0 尾斜杠根路径） | `docs/sessions/2026-12-11-card-links-fix.md` |

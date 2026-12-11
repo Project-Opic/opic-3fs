@@ -7,5 +7,5 @@ description: >-
 ---
 
 {{< cards >}}
-{{< card link="2026-12-11-docs-launch" title="文档站上线">}}文档驱动开发落地：OINK 站点、SDD 工作流与验收证据{{< /card >}}
+{{< card link="/blog/2026-12-11-docs-launch/" title="文档站上线">}}文档驱动开发落地：OINK 站点、SDD 工作流与验收证据{{< /card >}}
 {{< /cards >}}
