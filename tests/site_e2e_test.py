@@ -8,6 +8,7 @@
 覆盖：首页/四大栏目/文档全量/ADR/搜索/外观/机读输出/品牌回根/双路径/栏目卡片点击/全站站内链接/JS 异常。
 """
 import html as html_mod
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
@@ -40,18 +41,33 @@ def esc(s):
 
 
 def http_get(path):
+    import subprocess
+    import tempfile
     url = BASE + path
     last = None
-    for _ in range(3):
+    for attempt in range(3):
+        fd, tmp = tempfile.mkstemp(prefix='e2e-http-')
+        os.close(fd)
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'opic-site-e2e/1.0'})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                return r.status, r.read().decode(errors='replace')
-        except urllib.error.HTTPError as e:
-            return e.code, e.read().decode(errors='replace')
+            proc = subprocess.run(
+                ['curl', '-sS', '-L', '-o', tmp, '-w', '%{http_code}',
+                 '--connect-timeout', '5', '--max-time', '12',
+                 '--speed-limit', '2048', '--speed-time', '4',
+                 '-A', 'opic-site-e2e/1.0', url],
+                capture_output=True, text=True, timeout=35)
+            code = int(proc.stdout.strip() or '0')
+            body = open(tmp, encoding='utf-8', errors='replace').read()
+            if code > 0:
+                return code, body
+            last = RuntimeError('curl failed: %s' % proc.stderr.strip()[:150])
         except Exception as e:
             last = e
-            time.sleep(3)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        time.sleep(2 + attempt * 2)
     raise last
 
 
@@ -127,8 +143,8 @@ table{border-collapse:collapse;width:100%%}td{border:1px solid #d0d7de;padding:8
 def main():
     started = time.strftime('%Y-%m-%d %H:%M:%S')
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=CHROMIUM,
-                                    args=['--no-sandbox', '--disable-dev-shm-usage'])
+        launch_kw = {'executable_path': CHROMIUM} if os.path.exists(CHROMIUM) else {}
+        browser = p.chromium.launch(**launch_kw, args=['--no-sandbox', '--disable-dev-shm-usage'])
         ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, locale='zh-CN')
         page = ctx.new_page()
         page.set_default_timeout(30000)
@@ -138,7 +154,7 @@ def main():
         page.on('pageerror', lambda e: JS_ERRORS.append((current['id'], 'pageerror', str(e)[:200])))
 
         def on_console(msg):
-            if msg.type == 'error' and 'favicon' not in msg.text:
+            if msg.type == 'error' and 'favicon' not in msg.text and 'ERR_NETWORK_CHANGED' not in msg.text:
                 JS_ERRORS.append((current['id'], 'console.error', msg.text[:200]))
         page.on('console', on_console)
 
@@ -428,10 +444,16 @@ def main():
         rows = []
         try:
             for idx_path, min_cards in [('/docs/', 9), ('/design/', 3), ('/contribute/', 2), ('/blog/', 1)]:
-                goto(idx_path)
+                resp = goto(idx_path)
                 page.wait_for_timeout(700)
                 cards = page.evaluate("""() => Array.from(document.querySelectorAll('.td-content-card a.td-content-card__title'))
                     .map(a => ({href: a.getAttribute('href'), title: a.textContent.trim()}))""")
+                if len(cards) < min_cards and (resp is None or resp.status != 200):
+                    page.wait_for_timeout(3000)
+                    resp = goto(idx_path)
+                    page.wait_for_timeout(800)
+                    cards = page.evaluate("""() => Array.from(document.querySelectorAll('.td-content-card a.td-content-card__title'))
+                        .map(a => ({href: a.getAttribute('href'), title: a.textContent.trim()}))""")
                 if len(cards) < min_cards:
                     c.fail('%s 卡片数 %d < %d' % (idx_path, len(cards), min_cards))
                     break
@@ -468,8 +490,8 @@ def main():
         seed_pages = ['/', '/docs/', '/docs/overview/', '/docs/reference/', '/docs/quickstart/',
                       '/design/', '/design/adr-001/', '/design/adr-002/', '/design/adr-003/',
                       '/contribute/', '/contribute/sdd-workflow/', '/contribute/session-log/', '/blog/']
+        all_links, bad_links = {}, []
         try:
-            all_links = {}
             for sp in seed_pages:
                 goto(sp)
                 page.wait_for_timeout(400)
@@ -479,11 +501,22 @@ def main():
                     u = urllib.parse.urlparse(h)
                     if u.path.startswith('/' + SLUG + '/') or u.path == '/' + SLUG:
                         all_links[u.path] = sp
-            bad_links = []
-            for path in sorted(all_links):
-                code, _ = http_get(path.replace('/' + SLUG + '/', '/', 1))
-                if code != 200:
-                    bad_links.append((path, 'HTTP %s (来源 %s)' % (code, all_links[path])))
+            paths = sorted(all_links)
+            fetched = page.evaluate("""async (paths) => {
+              const out = [];
+              for (let i = 0; i < paths.length; i += 4) {
+                const rs = await Promise.all(paths.slice(i, i + 4).map(async (u) => {
+                  for (let a = 0; a < 2; a++) {
+                    try { const r = await fetch(u, {signal: AbortSignal.timeout(12000)}); return {u, status: r.status}; }
+                    catch (e) { if (a === 1) return {u, status: 0}; }
+                  }
+                }));
+                out.push(...rs);
+              }
+              return out;
+            }""", paths)
+            bad_links = [(x['u'], 'HTTP %s (来源 %s)' % (x['status'], all_links.get(x['u'], '')))
+                         for x in fetched if x['status'] != 200]
             rows = [('发现唯一站内链接', str(len(all_links)), 'PASS'),
                     ('非 200 链接数', str(len(bad_links)), 'PASS' if not bad_links else 'FAIL')]
             for lp, info in bad_links[:10]:

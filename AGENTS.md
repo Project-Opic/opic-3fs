@@ -17,7 +17,7 @@ OPIC 3FS 是面向智算底座的 3FS 专有发行版：上游 `deepseek-ai/3FS`
 ## 当前状态（2026-12-11 更新）
 
 - ✅ 文档站上线（OINK 主题，GitHub Pages）：https://project-opic.github.io/opic-3fs/
-- ✅ 浏览器回归 15/15 通过：`docs/test-reports/2026-12-11-site/report.md`
+- ✅ 浏览器回归 17/17 通过（含卡片点击与全站链接巡检）：`docs/test-reports/2026-12-11-site/report.md`
 - ✅ SDD 流程生效：SPEC 模板、active 队列、Session Log、AGENTS.md 索引
 - ✅ 源码基线、镜像流水线、HA Helm chart、FDB operator、升级 runbook 与 KV-Cache 验证报告可用
 

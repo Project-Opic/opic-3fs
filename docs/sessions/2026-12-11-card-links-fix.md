@@ -25,3 +25,10 @@
 ## 证据
 
 - 浏览器回归报告：`docs/test-reports/2026-12-11-site/report.md`
+
+## 最终验收（GitHub Actions 矩阵回归）
+
+- 由于 157 出口至 GitHub Pages 跨境丢包严重，最终在 GitHub Actions `ubuntu-latest`（Playwright 1.65.3 + Chromium）执行 8 站矩阵回归。
+- 结果：**17/17 通过（100%）**，含“栏目卡片逐一点击”与“全站站内链接巡检”。
+- 矩阵运行记录：https://github.com/Project-Opic/ha-infra/actions/runs/48794186034
+- 本站 Pages 部署：https://github.com/Project-Opic/opic-3fs/actions/runs/48752368253

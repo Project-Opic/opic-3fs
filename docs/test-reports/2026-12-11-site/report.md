@@ -1,9 +1,9 @@
 # OPIC 3FS 文档站浏览器自动化测试报告
 
-**测试时间**：2026-12-11 16:23:13
+**测试时间**：2026-12-11 13:40:24
 **测试地址**：https://project-opic.github.io/opic-3fs
 **测试工具**：Playwright 驱动 Chromium（headless_shell），逐步截图
-**用例总数**：15  **通过**：15  **失败**：0  **通过率**：100.0%
+**用例总数**：17  **通过**：17  **失败**：0  **通过率**：100.0%
 
 ## 用例明细
 
@@ -121,10 +121,30 @@
 
 1. 打开项目定位页  ![打开项目定位页](screenshots/TC-14/S01.png)
 
-### TC-15 JS 异常审计
+### TC-15 栏目卡片逐一点击
+
+- **状态**：PASS
+- **预期**：/docs/ /design/ /contribute/ /blog/ 全部卡片带尾斜杠且点击后到达正确页面
+- **实际**：见各步骤截图
+
+1. 点击 /docs/ 首张卡片「项目定位」（到达 https://project-opic.github.io/opic-3fs/docs/overview/）  ![点击 /docs/ 首张卡片「项目定位」](screenshots/TC-15/S01.png)
+2. 点击 /design/ 首张卡片「ADR-001」（到达 https://project-opic.github.io/opic-3fs/design/adr-001/）  ![点击 /design/ 首张卡片「ADR-001」](screenshots/TC-15/S02.png)
+3. 点击 /contribute/ 首张卡片「SDD 工作流」（到达 https://project-opic.github.io/opic-3fs/contribute/sdd-workflow/）  ![点击 /contribute/ 首张卡片「SDD 工作流」](screenshots/TC-15/S03.png)
+4. 点击 /blog/ 首张卡片「文档站上线」（到达 https://project-opic.github.io/opic-3fs/blog/2026-12-11-docs-launch/）  ![点击 /blog/ 首张卡片「文档站上线」](screenshots/TC-15/S04.png)
+5. 栏目卡片点击汇总  ![栏目卡片点击汇总](screenshots/TC-15/S05.png)
+
+### TC-16 全站站内链接巡检
+
+- **状态**：PASS
+- **预期**：首页及主要栏目页所有 /opic-3fs/ 站内链接均返回 200
+- **实际**：unique_links=31 bad=0
+
+1. 全站站内链接巡检  ![全站站内链接巡检](screenshots/TC-16/S01.png)
+
+### TC-17 JS 异常审计
 
 - **状态**：PASS
 - **预期**：pageerror / console.error 数量为 0
 - **实际**：JS_ERRORS=0
 
-1. JS 异常审计  ![JS 异常审计](screenshots/TC-15/S01.png)
+1. JS 异常审计  ![JS 异常审计](screenshots/TC-17/S01.png)
